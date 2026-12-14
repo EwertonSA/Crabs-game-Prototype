@@ -754,6 +754,39 @@
       return geometry;
     }
 
+    const shellCrackMaterial = new THREE.MeshStandardMaterial({
+      color: "#39241e",
+      roughness: 0.92,
+      metalness: 0.01
+    });
+    const shellCrackPaths = [
+      [[0.02, 0.08], [-0.08, 0.2], [-0.02, 0.3], [-0.2, 0.42], [-0.24, 0.58], [-0.4, 0.65]],
+      [[0.02, 0.08], [0.16, 0.02], [0.23, 0.17], [0.42, 0.2], [0.52, 0.36], [0.73, 0.39]],
+      [[0.02, 0.08], [-0.13, -0.05], [-0.28, -0.12], [-0.31, -0.3], [-0.52, -0.43], [-0.58, -0.58]],
+      [[0.02, 0.08], [0.12, -0.08], [0.18, -0.24], [0.08, -0.39], [0.24, -0.53], [0.2, -0.67]]
+    ];
+    function makeShellCracks(rx, ry, rz) {
+      const cracks = new THREE.Group();
+      const surfacePoint = (x, y) => {
+        const normalizedX = x / 0.88;
+        const normalizedY = y / 0.76;
+        return new THREE.Vector3(
+          x * rx / 0.88,
+          y * ry / 0.76,
+          -rz * Math.sqrt(Math.max(0.02, 1 - normalizedX ** 2 - normalizedY ** 2)) - 0.012
+        );
+      };
+      for (const path of shellCrackPaths) {
+        const points = path.map(([x, y]) => surfacePoint(x, y));
+        const crack = new THREE.Mesh(tubeGeometry(points, 0.012, 6, 18), shellCrackMaterial);
+        crack.castShadow = false;
+        cracks.add(crack);
+      }
+      cracks.visible = false;
+      return cracks;
+    }
+
+    const discardedShells = [];
     function addDiscardedShell(x, z, seed, tint, scale, roughness, rotation) {
       const rand = seeded(seed);
       const group = new THREE.Group();
@@ -803,7 +836,17 @@
       lip.scale.set(1.05, 0.9, 1);
       lip.castShadow = true;
       group.add(lip);
+      const cracks = makeShellCracks(0.7, 0.59, 0.86);
+      group.add(cracks);
+      group.userData.shellMaterial = material;
+      group.userData.cracks = cracks;
+      group.userData.durability = 100;
+      group.userData.broken = false;
+      group.userData.baseRadiusY = 0.7;
+      group.userData.dropHeight = 0.62;
       scene.add(group);
+      discardedShells.push(group);
+      return group;
     }
 
     [
@@ -837,10 +880,16 @@
     const shell = new THREE.Group();
     shell.position.set(0, 1.23, -0.3);
     bodyMotion.add(shell);
-    addCrabMesh(shell, makeShellWhorl(0.88, 0.76, 1.12, 4), shellMaterial, [0, 0, 0]);
-    addCrabMesh(shell, makeShellWhorl(0.52, 0.48, 0.68, 8), shellMaterial, [0, 0.43, -0.73]);
-    addCrabMesh(shell, makeShellWhorl(0.34, 0.32, 0.48, 13), shellMaterial, [0, 0.7, -1.14]);
-    addCrabMesh(shell, makeShellWhorl(0.19, 0.19, 0.3, 21), shellMaterial, [0, 0.88, -1.43]);
+    let equippedShellModel = new THREE.Group();
+    equippedShellModel.userData.shellMaterial = shellMaterial;
+    equippedShellModel.userData.cracks = makeShellCracks(0.88, 0.76, 1.12);
+    equippedShellModel.userData.baseRadiusY = 0.76;
+    equippedShellModel.userData.dropHeight = 0.9;
+    shell.add(equippedShellModel);
+    addCrabMesh(equippedShellModel, makeShellWhorl(0.88, 0.76, 1.12, 4), shellMaterial, [0, 0, 0]);
+    addCrabMesh(equippedShellModel, makeShellWhorl(0.52, 0.48, 0.68, 8), shellMaterial, [0, 0.43, -0.73]);
+    addCrabMesh(equippedShellModel, makeShellWhorl(0.34, 0.32, 0.48, 13), shellMaterial, [0, 0.7, -1.14]);
+    addCrabMesh(equippedShellModel, makeShellWhorl(0.19, 0.19, 0.3, 21), shellMaterial, [0, 0.88, -1.43]);
 
     const shellAperture = new THREE.Mesh(
       new THREE.SphereGeometry(1, 36, 24),
@@ -848,12 +897,13 @@
     );
     shellAperture.position.set(0, -0.02, 0.74);
     shellAperture.scale.set(0.51, 0.44, 0.08);
-    shell.add(shellAperture);
+    equippedShellModel.add(shellAperture);
     const apertureRim = new THREE.Mesh(new THREE.TorusGeometry(0.49, 0.075, 16, 72), shellRimMaterial);
     apertureRim.position.set(0, -0.02, 0.78);
     apertureRim.scale.set(1.08, 0.92, 1);
-    shell.add(apertureRim);
+    equippedShellModel.add(apertureRim);
     apertureRim.castShadow = true;
+    equippedShellModel.add(equippedShellModel.userData.cracks);
 
     addCrabMesh(bodyMotion, makeOrganicGeometry(0.64, 0.43, 0.56, 31, 0.025), crabMaterial, [0, 1.14, 0.57]);
     addCrabMesh(bodyMotion, makeOrganicGeometry(0.47, 0.27, 0.34, 44, 0.035), crabHighlightMaterial, [0, 0.9, 0.83]);
@@ -1111,32 +1161,6 @@
       };
     }
 
-    const shellCracks = new THREE.Group();
-    const shellCrackMaterial = new THREE.MeshStandardMaterial({
-      color: "#39241e",
-      roughness: 0.92,
-      metalness: 0.01
-    });
-    const shellSurfacePoint = (x, y) => new THREE.Vector3(
-      x,
-      y,
-      -1.12 * Math.sqrt(Math.max(0.02, 1 - (x / 0.88) ** 2 - (y / 0.76) ** 2)) - 0.012
-    );
-    const crackPaths = [
-      [[0.02, 0.08], [-0.08, 0.2], [-0.02, 0.3], [-0.2, 0.42], [-0.24, 0.58], [-0.4, 0.65]],
-      [[0.02, 0.08], [0.16, 0.02], [0.23, 0.17], [0.42, 0.2], [0.52, 0.36], [0.73, 0.39]],
-      [[0.02, 0.08], [-0.13, -0.05], [-0.28, -0.12], [-0.31, -0.3], [-0.52, -0.43], [-0.58, -0.58]],
-      [[0.02, 0.08], [0.12, -0.08], [0.18, -0.24], [0.08, -0.39], [0.24, -0.53], [0.2, -0.67]]
-    ];
-    for (const path of crackPaths) {
-      const points = path.map(([x, y]) => shellSurfacePoint(x, y));
-      const crack = new THREE.Mesh(tubeGeometry(points, 0.012, 6, 18), shellCrackMaterial);
-      crack.castShadow = false;
-      shellCracks.add(crack);
-    }
-    shellCracks.visible = false;
-    shell.add(shellCracks);
-
     const shellBreakEffect = new THREE.Group();
     const shellShardMaterial = new THREE.MeshPhysicalMaterial({
       color: "#d5a56d",
@@ -1169,10 +1193,11 @@
     const shellBreakDuration = 0.72;
     let shellBreakElapsed = shellBreakDuration;
     function triggerShellBreakEffect() {
-      shellMaterial.color.set("#b49a7e");
-      shellMaterial.roughness = 0.58;
-      shellMaterial.clearcoat = 0.18;
-      shellCracks.visible = true;
+      const activeMaterial = equippedShellModel.userData.shellMaterial;
+      activeMaterial.color.set("#b49a7e");
+      activeMaterial.roughness = 0.58;
+      activeMaterial.clearcoat = 0.18;
+      equippedShellModel.userData.cracks.visible = true;
       crab.updateWorldMatrix(true, true);
       shell.getWorldPosition(shellBreakEffect.position);
       scene.add(shellBreakEffect);
@@ -1372,6 +1397,84 @@
       return false;
     }
 
+    const shellInteractionRadius = 3.25;
+    let shellReplacementInProgress = false;
+    function updateCameraOccluders(root, include) {
+      root.traverse((object) => {
+        if (!object.isMesh) return;
+        const index = cameraOccluders.indexOf(object);
+        if (include && index < 0) cameraOccluders.push(object);
+        if (!include && index >= 0) cameraOccluders.splice(index, 1);
+      });
+    }
+
+    function replaceShellWithNearby() {
+      if (shellReplacementInProgress || playerDefeated) return false;
+      shellReplacementInProgress = true;
+      try {
+        const playerPosition = crab.getWorldPosition(new THREE.Vector3());
+        let nearestShell = null;
+        let nearestDistanceSquared = shellInteractionRadius ** 2;
+        for (const candidate of discardedShells) {
+          const position = candidate.getWorldPosition(new THREE.Vector3());
+          const dx = position.x - playerPosition.x;
+          const dz = position.z - playerPosition.z;
+          const distanceSquared = dx * dx + dz * dz;
+          if (distanceSquared <= nearestDistanceSquared) {
+            nearestShell = candidate;
+            nearestDistanceSquared = distanceSquared;
+          }
+        }
+        if (!nearestShell) return false;
+
+        const previousShell = equippedShellModel;
+        previousShell.userData.durability = shellDurability;
+        previousShell.userData.broken = shellBroken;
+        const droppedScale = previousShell.getWorldScale(new THREE.Vector3());
+        const droppedRotation = crab.getWorldQuaternion(new THREE.Quaternion());
+        previousShell.removeFromParent();
+        scene.add(previousShell);
+        const dropX = crab.position.x - Math.sin(crab.rotation.y) * 1.15;
+        const dropZ = crab.position.z - Math.cos(crab.rotation.y) * 1.15;
+        previousShell.position.set(
+          dropX,
+          terrainHeight(dropX, dropZ) + previousShell.userData.dropHeight * droppedScale.y,
+          dropZ
+        );
+        previousShell.quaternion.copy(droppedRotation);
+        previousShell.scale.copy(droppedScale);
+        discardedShells.push(previousShell);
+        updateCameraOccluders(previousShell, true);
+
+        updateCameraOccluders(nearestShell, false);
+        nearestShell.removeFromParent();
+        nearestShell.position.set(0, 0, 0);
+        shell.add(nearestShell);
+        equippedShellModel = nearestShell;
+        discardedShells.splice(discardedShells.indexOf(nearestShell), 1);
+        shellDurability = clamp(nearestShell.userData.durability, 0, shellMaxDurability);
+        shellBroken = nearestShell.userData.broken || shellDurability === 0;
+        nearestShell.userData.broken = shellBroken;
+        if (shellBroken) {
+          nearestShell.userData.shellMaterial.color.set("#b49a7e");
+          nearestShell.userData.shellMaterial.roughness = 0.58;
+          nearestShell.userData.shellMaterial.clearcoat = 0.18;
+          nearestShell.userData.cracks.visible = true;
+        }
+        blocking = false;
+        parryWindowRemaining = 0;
+        window.dispatchEvent(new CustomEvent("shell-durability-change", {
+          detail: { durability: shellDurability, maxDurability: shellMaxDurability, broken: shellBroken }
+        }));
+        window.dispatchEvent(new CustomEvent("shell-replaced", {
+          detail: { durability: shellDurability, maxDurability: shellMaxDurability, broken: shellBroken }
+        }));
+        return true;
+      } finally {
+        shellReplacementInProgress = false;
+      }
+    }
+
     function breakShell() {
       if (shellBroken) return;
       shellBroken = true;
@@ -1474,6 +1577,11 @@
         if (movementKeys.has(event.code) || event.code === "ShiftLeft" || event.code === "ShiftRight") {
           event.preventDefault();
         }
+        return;
+      }
+      if (event.code === "KeyE") {
+        event.preventDefault();
+        if (!event.repeat) replaceShellWithNearby();
         return;
       }
       if (event.code === "ShiftLeft" || event.code === "ShiftRight") {
