@@ -498,6 +498,274 @@
     pebbles.receiveShadow = true;
     scene.add(pebbles);
 
+    function makeShellMaps(size = 512) {
+      const rand = seeded(72193);
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = size;
+      const context = canvas.getContext("2d");
+      const image = context.createImageData(size, size);
+      const heights = new Float32Array(size * size);
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const index = y * size + x;
+          const u = x / size;
+          const v = y / size;
+          const grain = rand() - 0.5;
+          const band = Math.sin((u * 1.1 + v * 0.66 + Math.sin(v * 6.28) * 0.025) * 6.28 * 9);
+          const fleck = Math.sin(u * 6.28 * 43 + Math.sin(v * 6.28 * 21)) * 0.5 + grain * 0.4;
+          const mix = clamp(0.52 + band * 0.22 + fleck * 0.14, 0, 1);
+          const base = [
+            74 + mix * 113,
+            43 + mix * 91,
+            28 + mix * 56
+          ];
+          const offset = index * 4;
+          image.data[offset] = clamp(base[0] + grain * 13, 0, 255);
+          image.data[offset + 1] = clamp(base[1] + grain * 11, 0, 255);
+          image.data[offset + 2] = clamp(base[2] + grain * 8, 0, 255);
+          image.data[offset + 3] = 255;
+          heights[index] = 0.5 + band * 0.13 + fleck * 0.06;
+        }
+      }
+      context.putImageData(image, 0, 0);
+      const albedo = new THREE.CanvasTexture(canvas);
+      albedo.colorSpace = THREE.SRGBColorSpace;
+      albedo.wrapS = albedo.wrapT = THREE.RepeatWrapping;
+      albedo.anisotropy = renderer.capabilities.getMaxAnisotropy();
+
+      const normalCanvas = document.createElement("canvas");
+      normalCanvas.width = normalCanvas.height = size;
+      const normalContext = normalCanvas.getContext("2d");
+      const normalImage = normalContext.createImageData(size, size);
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const index = y * size + x;
+          const left = heights[y * size + (x + size - 1) % size];
+          const right = heights[y * size + (x + 1) % size];
+          const up = heights[((y + size - 1) % size) * size + x];
+          const down = heights[((y + 1) % size) * size + x];
+          const nx = (left - right) * 4;
+          const ny = (up - down) * 4;
+          const length = Math.hypot(nx, ny, 1);
+          const offset = index * 4;
+          normalImage.data[offset] = (nx / length * 0.5 + 0.5) * 255;
+          normalImage.data[offset + 1] = (ny / length * 0.5 + 0.5) * 255;
+          normalImage.data[offset + 2] = (1 / length * 0.5 + 0.5) * 255;
+          normalImage.data[offset + 3] = 255;
+        }
+      }
+      normalContext.putImageData(normalImage, 0, 0);
+      const normal = new THREE.CanvasTexture(normalCanvas);
+      normal.wrapS = normal.wrapT = THREE.RepeatWrapping;
+      normal.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      return { albedo, normal };
+    }
+
+    const shellMaps = makeShellMaps();
+    const shellMaterial = new THREE.MeshPhysicalMaterial({
+      map: shellMaps.albedo,
+      normalMap: shellMaps.normal,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughness: 0.3,
+      metalness: 0.035,
+      clearcoat: 0.62,
+      clearcoatRoughness: 0.23,
+      color: "#eed3ac"
+    });
+    const shellRimMaterial = new THREE.MeshPhysicalMaterial({
+      color: "#dfa871",
+      roughness: 0.34,
+      metalness: 0.025,
+      clearcoat: 0.45,
+      clearcoatRoughness: 0.28
+    });
+    const crabMaterial = new THREE.MeshPhysicalMaterial({
+      map: coralMaps.albedo,
+      normalMap: coralMaps.normal,
+      normalScale: new THREE.Vector2(0.42, 0.42),
+      color: "#dc7652",
+      roughness: 0.4,
+      metalness: 0.025,
+      clearcoat: 0.24,
+      clearcoatRoughness: 0.32
+    });
+    const crabHighlightMaterial = new THREE.MeshPhysicalMaterial({
+      map: coralMaps.albedo,
+      normalMap: coralMaps.normal,
+      color: "#eea06d",
+      roughness: 0.36,
+      metalness: 0.02,
+      clearcoat: 0.3,
+      clearcoatRoughness: 0.28
+    });
+    const eyeMaterial = new THREE.MeshPhysicalMaterial({
+      color: "#221c20",
+      roughness: 0.16,
+      metalness: 0.02,
+      clearcoat: 0.95,
+      clearcoatRoughness: 0.08
+    });
+    const eyeGlintMaterial = new THREE.MeshBasicMaterial({ color: "#fff2d6" });
+
+    function makeOrganicGeometry(rx, ry, rz, seed, relief = 0.035) {
+      const geometry = new THREE.IcosahedronGeometry(1, 4);
+      const positions = geometry.attributes.position;
+      const phase = seeded(seed);
+      const offsets = [phase() * 6, phase() * 6, phase() * 6];
+      for (let i = 0; i < positions.count; i++) {
+        const x = positions.getX(i);
+        const y = positions.getY(i);
+        const z = positions.getZ(i);
+        const detail = Math.sin(x * 8.3 + offsets[0]) * Math.sin(y * 7.1 + offsets[1])
+          * Math.cos(z * 7.7 + offsets[2]);
+        const broad = Math.sin(x * 3.2 + z * 2.6 + offsets[1]) * 0.45;
+        const surface = 1 + detail * relief + broad * relief * 0.55;
+        positions.setXYZ(i, x * rx * surface, y * ry * surface, z * rz * surface);
+      }
+      geometry.computeVertexNormals();
+      return geometry;
+    }
+
+    function makeShellWhorl(rx, ry, rz, seed) {
+      const geometry = new THREE.SphereGeometry(1, 80, 56);
+      const positions = geometry.attributes.position;
+      const phase = seed * 0.73;
+      for (let i = 0; i < positions.count; i++) {
+        const x = positions.getX(i);
+        const y = positions.getY(i);
+        const z = positions.getZ(i);
+        const around = Math.atan2(y, x);
+        const spiral = around + z * 2.35 + phase;
+        const growthRib = Math.sin(spiral * 34 + Math.sin(z * 12 + phase)) * 0.012;
+        const fineRib = Math.sin(spiral * 91 + z * 7) * 0.003;
+        const irregular = Math.sin(x * 13 + phase) * Math.sin(y * 11 - z * 8) * 0.008;
+        const surface = 1 + growthRib + fineRib + irregular;
+        positions.setXYZ(i, x * rx * surface, y * ry * surface, z * rz * surface);
+      }
+      geometry.computeVertexNormals();
+      return geometry;
+    }
+
+    function addCrabMesh(parent, geometry, material, position, scale = [1, 1, 1]) {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(position[0], position[1], position[2]);
+      mesh.scale.set(scale[0], scale[1], scale[2]);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      parent.add(mesh);
+      return mesh;
+    }
+
+    const crab = new THREE.Group();
+    crab.position.set(0, terrainHeight(0, 1.5), 1.5);
+    crab.scale.setScalar(1.35);
+    crab.rotation.y = -0.035;
+    scene.add(crab);
+
+    const shell = new THREE.Group();
+    shell.position.set(0, 1.23, -0.3);
+    crab.add(shell);
+    addCrabMesh(shell, makeShellWhorl(0.88, 0.76, 1.12, 4), shellMaterial, [0, 0, 0]);
+    addCrabMesh(shell, makeShellWhorl(0.52, 0.48, 0.68, 8), shellMaterial, [0, 0.43, -0.73]);
+    addCrabMesh(shell, makeShellWhorl(0.34, 0.32, 0.48, 13), shellMaterial, [0, 0.7, -1.14]);
+    addCrabMesh(shell, makeShellWhorl(0.19, 0.19, 0.3, 21), shellMaterial, [0, 0.88, -1.43]);
+
+    const shellAperture = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 36, 24),
+      new THREE.MeshStandardMaterial({ color: "#422a24", roughness: 0.84, metalness: 0.01 })
+    );
+    shellAperture.position.set(0, -0.02, 0.74);
+    shellAperture.scale.set(0.51, 0.44, 0.08);
+    shell.add(shellAperture);
+    const apertureRim = new THREE.Mesh(new THREE.TorusGeometry(0.49, 0.075, 16, 72), shellRimMaterial);
+    apertureRim.position.set(0, -0.02, 0.78);
+    apertureRim.scale.set(1.08, 0.92, 1);
+    shell.add(apertureRim);
+    apertureRim.castShadow = true;
+
+    addCrabMesh(crab, makeOrganicGeometry(0.64, 0.43, 0.56, 31, 0.025), crabMaterial, [0, 1.14, 0.57]);
+    addCrabMesh(crab, makeOrganicGeometry(0.47, 0.27, 0.34, 44, 0.035), crabHighlightMaterial, [0, 0.9, 0.83]);
+
+    const legJointGeometry = new THREE.SphereGeometry(1, 28, 20);
+    const walkingLegs = [
+      { attach: [0.43, 0.86, 0.32], knee: [1.01, 0.58, 0.65], foot: [1.24, 0.075, 1.05], radius: 0.14 },
+      { attach: [0.48, 0.78, 0.02], knee: [1.2, 0.47, 0.02], foot: [1.58, 0.075, -0.12], radius: 0.135 },
+      { attach: [0.42, 0.69, -0.22], knee: [1.0, 0.4, -0.5], foot: [1.31, 0.075, -0.88], radius: 0.12 }
+    ];
+    for (let side of [-1, 1]) {
+      for (let index = 0; index < walkingLegs.length; index++) {
+        const leg = walkingLegs[index];
+        const mirror = (point) => new THREE.Vector3(point[0] * side, point[1], point[2]);
+        const attach = mirror(leg.attach);
+        const knee = mirror(leg.knee);
+        const foot = mirror(leg.foot);
+        const upperMid = attach.clone().lerp(knee, 0.52);
+        upperMid.y += 0.07;
+        const lowerMid = knee.clone().lerp(foot, 0.48);
+        lowerMid.y += 0.05;
+        addCrabMesh(crab, tubeGeometry([attach, upperMid, knee], leg.radius, 10, 16), crabMaterial, [0, 0, 0]);
+        addCrabMesh(crab, tubeGeometry([knee, lowerMid, foot], leg.radius * 0.78, 10, 16), crabHighlightMaterial, [0, 0, 0]);
+        addCrabMesh(crab, legJointGeometry, crabHighlightMaterial,
+          [knee.x, knee.y, knee.z], [leg.radius * 1.17, leg.radius * 1.17, leg.radius * 1.17]);
+        const toe = foot.clone().add(new THREE.Vector3(side * 0.13, -0.025, index === 0 ? 0.22 : -0.12));
+        addCrabMesh(crab, tubeGeometry([foot, foot.clone().lerp(toe, 0.55), toe], leg.radius * 0.42, 8, 9), crabMaterial, [0, 0, 0]);
+      }
+    }
+
+    for (const side of [-1, 1]) {
+      const shoulder = new THREE.Vector3(side * 0.48, 1.0, 0.64);
+      const elbow = new THREE.Vector3(side * 0.83, 0.93, 0.92);
+      const palmSize = side === 1 ? 0.54 : 0.43;
+      const palm = new THREE.Vector3(side * 1.08, 0.83, 1.13);
+      const armControl = elbow.clone().lerp(shoulder, 0.5);
+      armControl.y += 0.12;
+      addCrabMesh(crab, tubeGeometry([shoulder, armControl, elbow, palm], 0.18, 12, 20), crabMaterial, [0, 0, 0]);
+      addCrabMesh(crab, legJointGeometry, crabHighlightMaterial,
+        [shoulder.x, shoulder.y, shoulder.z], [0.23, 0.2, 0.22]);
+      addCrabMesh(crab, makeOrganicGeometry(palmSize * 0.88, palmSize * 0.72, palmSize * 0.74, side * 73, 0.06),
+        crabMaterial, [palm.x, palm.y, palm.z]);
+
+      const fingerMaterial = side === 1 ? crabHighlightMaterial : crabMaterial;
+      const upperFinger = [
+        new THREE.Vector3(palm.x + side * palmSize * 0.3, palm.y + palmSize * 0.26, palm.z + palmSize * 0.18),
+        new THREE.Vector3(palm.x + side * palmSize * 0.31, palm.y + palmSize * 0.38, palm.z + palmSize * 0.48),
+        new THREE.Vector3(palm.x + side * palmSize * 0.13, palm.y + palmSize * 0.23, palm.z + palmSize * 0.78),
+        new THREE.Vector3(palm.x, palm.y + palmSize * 0.075, palm.z + palmSize * 0.97)
+      ];
+      const lowerFinger = [
+        new THREE.Vector3(palm.x - side * palmSize * 0.3, palm.y - palmSize * 0.24, palm.z + palmSize * 0.17),
+        new THREE.Vector3(palm.x - side * palmSize * 0.27, palm.y - palmSize * 0.37, palm.z + palmSize * 0.46),
+        new THREE.Vector3(palm.x - side * palmSize * 0.12, palm.y - palmSize * 0.22, palm.z + palmSize * 0.76),
+        new THREE.Vector3(palm.x, palm.y - palmSize * 0.075, palm.z + palmSize * 0.93)
+      ];
+      addCrabMesh(crab, tubeGeometry(upperFinger, palmSize * 0.19, 10, 18), fingerMaterial, [0, 0, 0]);
+      addCrabMesh(crab, tubeGeometry(lowerFinger, palmSize * 0.17, 10, 18), crabMaterial, [0, 0, 0]);
+    }
+
+    for (const side of [-1, 1]) {
+      const stalkPoints = [
+        new THREE.Vector3(side * 0.27, 1.42, 0.86),
+        new THREE.Vector3(side * 0.3, 1.72, 0.96),
+        new THREE.Vector3(side * 0.38, 2.02, 1.0),
+        new THREE.Vector3(side * 0.38, 2.1, 1.02)
+      ];
+      addCrabMesh(crab, tubeGeometry(stalkPoints, 0.078, 10, 16), crabMaterial, [0, 0, 0]);
+      addCrabMesh(crab, legJointGeometry, crabHighlightMaterial,
+        [side * 0.38, 2.1, 1.02], [0.2, 0.21, 0.18]);
+      addCrabMesh(crab, legJointGeometry, eyeMaterial,
+        [side * 0.38, 2.12, 1.105], [0.15, 0.16, 0.115]);
+      addCrabMesh(crab, legJointGeometry, eyeGlintMaterial,
+        [side * 0.38 - 0.035, 2.17, 1.205], [0.035, 0.043, 0.018]);
+    }
+
+    const mouth = new THREE.Mesh(
+      new THREE.TorusGeometry(0.09, 0.022, 8, 24),
+      new THREE.MeshStandardMaterial({ color: "#713d36", roughness: 0.62, metalness: 0.01 })
+    );
+    mouth.position.set(0, 0.98, 1.13);
+    mouth.scale.set(1.25, 0.55, 1);
+    crab.add(mouth);
+
     const rayVertex = `
       varying vec2 vUv;
       void main() {
