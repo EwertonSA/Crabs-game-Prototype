@@ -1668,54 +1668,18 @@
     const enemySettings = {
       detectionRange: 18,
       stopDistance: 2.45,
-      maxSpeed: 2.7,
-      acceleration: 5.8,
-      deceleration: 7.2,
-      turnSharpness: 4.2,
-      collisionRadius: 1.12,
-      avoidanceLookahead: 2.1
+      maxSpeed: 3.4,
+      acceleration: 8.5,
+      deceleration: 9.5,
+      turnSharpness: 4.2
     };
     const enemyVelocity = new THREE.Vector2();
     const enemyTargetVelocity = new THREE.Vector2();
     const enemyVelocityChange = new THREE.Vector2();
     const enemyDesiredDirection = new THREE.Vector2();
-    const enemySteeringAngles = [0, 0.52, -0.52, 1.02, -1.02, 1.55, -1.55, 2.1, -2.1, Math.PI];
     let enemyPursuing = false;
     let enemySpeedRatio = 0;
     let enemyGaitPhase = 0;
-
-    function isEnemyBlocked(x, z) {
-      const arenaX = (x - playerSettings.arenaCenterX) / playerSettings.arenaRadiusX;
-      const arenaZ = (z - playerSettings.arenaCenterZ) / playerSettings.arenaRadiusZ;
-      if (arenaX * arenaX + arenaZ * arenaZ > 1) return true;
-      for (const bounds of movementColliders) {
-        const closestX = clamp(x, bounds.min.x, bounds.max.x);
-        const closestZ = clamp(z, bounds.min.z, bounds.max.z);
-        const dx = x - closestX;
-        const dz = z - closestZ;
-        if (dx * dx + dz * dz < enemySettings.collisionRadius ** 2) return true;
-      }
-      return false;
-    }
-
-    function chooseEnemyDirection(desired) {
-      for (const angle of enemySteeringAngles) {
-        const cosine = Math.cos(angle);
-        const sine = Math.sin(angle);
-        const x = desired.x * cosine - desired.y * sine;
-        const z = desired.x * sine + desired.y * cosine;
-        let clear = true;
-        for (let step = 1; step <= 3; step++) {
-          const distance = enemySettings.avoidanceLookahead * step / 3;
-          if (isEnemyBlocked(enemy.position.x + x * distance, enemy.position.z + z * distance)) {
-            clear = false;
-            break;
-          }
-        }
-        if (clear) return enemyDesiredDirection.set(x, z);
-      }
-      return enemyDesiredDirection.set(0, 0);
-    }
 
     function updateEnemyPursuit(delta) {
       const toPlayerX = crab.position.x - enemy.position.x;
@@ -1724,10 +1688,9 @@
       enemyPursuing = !playerDefeated && distance <= enemySettings.detectionRange;
       enemyTargetVelocity.set(0, 0);
       if (enemyPursuing && distance > enemySettings.stopDistance) {
-        const desired = enemyDesiredDirection.set(toPlayerX / distance, toPlayerZ / distance);
-        const direction = chooseEnemyDirection(desired);
-        const approach = clamp((distance - enemySettings.stopDistance) / 2, 0, 1);
-        enemyTargetVelocity.copy(direction).multiplyScalar(enemySettings.maxSpeed * approach);
+        enemyDesiredDirection.set(toPlayerX / distance, toPlayerZ / distance);
+        const approach = clamp((distance - enemySettings.stopDistance) / 3, 0, 1);
+        enemyTargetVelocity.copy(enemyDesiredDirection).multiplyScalar(enemySettings.maxSpeed * approach);
       }
 
       enemyVelocityChange.copy(enemyTargetVelocity).sub(enemyVelocity);
@@ -1740,24 +1703,20 @@
         enemyVelocity.copy(enemyTargetVelocity);
       }
 
-      const travelX = enemyVelocity.x * delta;
-      const travelZ = enemyVelocity.y * delta;
-      const steps = Math.max(1, Math.ceil(Math.hypot(travelX, travelZ) / 0.2));
-      for (let step = 0; step < steps; step++) {
-        const stepX = travelX / steps;
-        const stepZ = travelZ / steps;
-        const nextX = enemy.position.x + stepX;
-        const nextZ = enemy.position.z + stepZ;
-        if (!isEnemyBlocked(nextX, nextZ)) {
-          enemy.position.x = nextX;
-          enemy.position.z = nextZ;
-          continue;
-        }
-        if (!isEnemyBlocked(nextX, enemy.position.z)) enemy.position.x = nextX;
-        else enemyVelocity.x = 0;
-        if (!isEnemyBlocked(enemy.position.x, nextZ)) enemy.position.z = nextZ;
-        else enemyVelocity.y = 0;
+      if (enemyPursuing && distance <= enemySettings.stopDistance) {
+        enemyVelocity.set(0, 0);
       }
+      const moveX = enemyVelocity.x * delta;
+      const moveZ = enemyVelocity.y * delta;
+      const towardPlayer = distance > 0
+        ? (moveX * toPlayerX + moveZ * toPlayerZ) / distance
+        : 0;
+      const allowedApproach = enemyPursuing ? Math.max(0, distance - enemySettings.stopDistance) : Infinity;
+      const movementScale = towardPlayer > allowedApproach && towardPlayer > 0
+        ? allowedApproach / towardPlayer
+        : 1;
+      enemy.position.x += moveX * movementScale;
+      enemy.position.z += moveZ * movementScale;
 
       enemy.position.y = terrainHeight(enemy.position.x, enemy.position.z);
       enemySpeedRatio = clamp(enemyVelocity.length() / enemySettings.maxSpeed, 0, 1);
@@ -2083,6 +2042,7 @@
       if (speedRatio > 0.015) {
         gaitPhase += delta * Math.PI * 2 * (0.45 + speedRatio * 1.1);
       }
+      updateEnemyPursuit(delta);
       const breathing = Math.sin(elapsed * 1.42);
       const stepBob = Math.sin(gaitPhase * 2) * speedRatio;
       bodyMotion.position.y = breathing * 0.012 + stepBob * 0.017 - blockBlend * 0.025;
@@ -2132,7 +2092,6 @@
         }
       }
 
-      updateEnemyPursuit(delta);
       const enemyBreath = Math.sin(elapsed * 1.08 + 0.6);
       const enemyStep = Math.sin(enemyGaitPhase * 2) * enemySpeedRatio;
       enemyBodyMotion.position.y = enemyBreath * 0.012 + enemyStep * 0.016;
