@@ -274,6 +274,7 @@
       rock.rotation.set((random() - 0.5) * 0.25, random() * Math.PI * 2, (random() - 0.5) * 0.2);
       rock.castShadow = true;
       rock.receiveShadow = true;
+      rock.userData.blocksPlayer = true;
       scene.add(rock);
     }
 
@@ -397,6 +398,7 @@
       const mesh = new THREE.Mesh(mergeGeometries(parts), material);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      mesh.userData.blocksPlayer = true;
       group.add(mesh);
       parts.forEach((geometry) => geometry.dispose());
       scene.add(group);
@@ -927,10 +929,101 @@
     canvas.addEventListener("pointerup", stopDragging);
     canvas.addEventListener("pointercancel", stopDragging);
 
+    const movementKeys = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"]);
+    const pressedKeys = new Set();
+    const playerVelocity = new THREE.Vector2();
+    const targetVelocity = new THREE.Vector2();
+    const velocityChange = new THREE.Vector2();
+    const playerSettings = {
+      maxSpeed: 4.2,
+      acceleration: 13,
+      deceleration: 17,
+      turnSharpness: 9,
+      collisionRadius: 1.15,
+      arenaCenterX: 0,
+      arenaCenterZ: -18,
+      arenaRadiusX: 34,
+      arenaRadiusZ: 39
+    };
+    const movementColliders = [];
+    scene.updateMatrixWorld(true);
+    scene.traverse((object) => {
+      if (!object.isMesh || !object.userData.blocksPlayer) return;
+      movementColliders.push(new THREE.Box3().setFromObject(object));
+    });
+
+    function isPlayerBlocked(x, z) {
+      const arenaX = (x - playerSettings.arenaCenterX) / playerSettings.arenaRadiusX;
+      const arenaZ = (z - playerSettings.arenaCenterZ) / playerSettings.arenaRadiusZ;
+      if (arenaX * arenaX + arenaZ * arenaZ > 1) return true;
+      for (const bounds of movementColliders) {
+        const closestX = clamp(x, bounds.min.x, bounds.max.x);
+        const closestZ = clamp(z, bounds.min.z, bounds.max.z);
+        const dx = x - closestX;
+        const dz = z - closestZ;
+        if (dx * dx + dz * dz < playerSettings.collisionRadius ** 2) return true;
+      }
+      return false;
+    }
+
+    addEventListener("keydown", (event) => {
+      if (!movementKeys.has(event.code)) return;
+      event.preventDefault();
+      pressedKeys.add(event.code);
+    });
+    addEventListener("keyup", (event) => {
+      if (movementKeys.has(event.code)) pressedKeys.delete(event.code);
+    });
+    addEventListener("blur", () => pressedKeys.clear());
+
     const clock = new THREE.Clock();
     renderer.setAnimationLoop(() => {
       const delta = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.elapsedTime;
+      const forwardInput = Number(pressedKeys.has("KeyW") || pressedKeys.has("ArrowUp"))
+        - Number(pressedKeys.has("KeyS") || pressedKeys.has("ArrowDown"));
+      const strafeInput = Number(pressedKeys.has("KeyD") || pressedKeys.has("ArrowRight"))
+        - Number(pressedKeys.has("KeyA") || pressedKeys.has("ArrowLeft"));
+      const inputLength = Math.hypot(forwardInput, strafeInput);
+      if (inputLength > 0) {
+        const forward = 1 / inputLength;
+        const strafe = 1 / inputLength;
+        targetVelocity.set(
+          (-Math.sin(currentYaw) * forwardInput * forward + Math.cos(currentYaw) * strafeInput * strafe)
+            * playerSettings.maxSpeed,
+          (-Math.cos(currentYaw) * forwardInput * forward - Math.sin(currentYaw) * strafeInput * strafe)
+            * playerSettings.maxSpeed
+        );
+      } else {
+        targetVelocity.set(0, 0);
+      }
+      velocityChange.copy(targetVelocity).sub(playerVelocity);
+      const maxVelocityChange = (inputLength > 0 ? playerSettings.acceleration : playerSettings.deceleration) * delta;
+      if (velocityChange.length() > maxVelocityChange) {
+        playerVelocity.addScaledVector(velocityChange.normalize(), maxVelocityChange);
+      } else {
+        playerVelocity.copy(targetVelocity);
+      }
+
+      const nextX = crab.position.x + playerVelocity.x * delta;
+      const nextZ = crab.position.z + playerVelocity.y * delta;
+      if (!isPlayerBlocked(nextX, nextZ)) {
+        crab.position.x = nextX;
+        crab.position.z = nextZ;
+      } else {
+        if (!isPlayerBlocked(nextX, crab.position.z)) crab.position.x = nextX;
+        else playerVelocity.x = 0;
+        if (!isPlayerBlocked(crab.position.x, nextZ)) crab.position.z = nextZ;
+        else playerVelocity.y = 0;
+      }
+      const groundHeight = terrainHeight(crab.position.x, crab.position.z);
+      crab.position.y += (groundHeight - crab.position.y) * (1 - Math.exp(-18 * delta));
+      if (playerVelocity.lengthSq() > 0.025) {
+        const heading = Math.atan2(playerVelocity.x, playerVelocity.y);
+        const headingDelta = Math.atan2(Math.sin(heading - crab.rotation.y), Math.cos(heading - crab.rotation.y));
+        crab.rotation.y += headingDelta * (1 - Math.exp(-playerSettings.turnSharpness * delta));
+      }
+
       const position = particleGeometry.attributes.position;
       for (let i = 0; i < particleCount; i++) {
         const y = i * 3 + 1;
