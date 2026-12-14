@@ -1674,12 +1674,19 @@
       turnSharpness: 4.2,
       preparationRange: 5.2,
       preparationCancelRange: 7.2,
-      anticipationDuration: 0.9
+      anticipationDuration: 0.9,
+      chargeSpeed: 10.2,
+      chargeDuration: 0.62,
+      chargeHitRadius: 2.05,
+      chargeDamage: 24,
+      recoveryDuration: 0.78,
+      chargeCooldown: 1.2
     };
     const enemyVelocity = new THREE.Vector2();
     const enemyTargetVelocity = new THREE.Vector2();
     const enemyVelocityChange = new THREE.Vector2();
     const enemyDesiredDirection = new THREE.Vector2();
+    const enemyChargeDirection = new THREE.Vector2();
     let enemyPursuing = false;
     let enemySpeedRatio = 0;
     let enemyGaitPhase = 0;
@@ -1687,34 +1694,71 @@
     let enemyPreparationElapsed = 0;
     let enemyPreparationProgress = 0;
     let enemyPreparationBlend = 0;
+    let enemyChargeElapsed = 0;
+    let enemyRecoveryElapsed = 0;
+    let enemyChargeCooldownRemaining = 0;
+    let enemyChargeHitPlayer = false;
+
+    function finishEnemyCharge() {
+      enemyPreparationState = "recovery";
+      enemyRecoveryElapsed = 0;
+      enemyVelocity.set(0, 0);
+      enemyTargetVelocity.set(0, 0);
+      enemyChargeCooldownRemaining = enemySettings.chargeCooldown;
+    }
 
     function updateEnemyPursuit(delta) {
+      enemyChargeCooldownRemaining = Math.max(0, enemyChargeCooldownRemaining - delta);
       const toPlayerX = crab.position.x - enemy.position.x;
       const toPlayerZ = crab.position.z - enemy.position.z;
       const distance = Math.hypot(toPlayerX, toPlayerZ);
       enemyPursuing = !playerDefeated && distance <= enemySettings.detectionRange;
-      if (!enemyPursuing) {
+
+      if (enemyPreparationState === "charging") {
+        enemyChargeElapsed += delta;
+        if (enemyChargeElapsed >= enemySettings.chargeDuration) finishEnemyCharge();
+      } else if (enemyPreparationState === "recovery") {
+        enemyRecoveryElapsed += delta;
+        if (enemyRecoveryElapsed >= enemySettings.recoveryDuration) {
+          enemyPreparationState = "pursuit";
+          enemyRecoveryElapsed = 0;
+        }
+      } else if (!enemyPursuing) {
         enemyPreparationState = "pursuit";
         enemyPreparationElapsed = 0;
       } else if (enemyPreparationState === "pursuit" && distance <= enemySettings.preparationRange) {
-        enemyPreparationState = "windup";
-        enemyPreparationElapsed = 0;
+        if (enemyChargeCooldownRemaining <= 0) {
+          enemyPreparationState = "windup";
+          enemyPreparationElapsed = 0;
+          if (distance > 0) enemyChargeDirection.set(toPlayerX / distance, toPlayerZ / distance);
+          else enemyChargeDirection.set(Math.sin(enemy.rotation.y), Math.cos(enemy.rotation.y));
+        }
       } else if (enemyPreparationState !== "pursuit" && distance > enemySettings.preparationCancelRange) {
         enemyPreparationState = "pursuit";
         enemyPreparationElapsed = 0;
       }
       if (enemyPreparationState === "windup") {
-        enemyPreparationElapsed += delta;
-        if (enemyPreparationElapsed >= enemySettings.anticipationDuration) {
-          enemyPreparationState = "ready";
+        if (distance > enemySettings.preparationCancelRange || !enemyPursuing) {
+          enemyPreparationState = "pursuit";
+          enemyPreparationElapsed = 0;
+        } else {
+          enemyPreparationElapsed += delta;
+          if (enemyPreparationElapsed >= enemySettings.anticipationDuration) {
+            enemyPreparationState = "charging";
+            enemyChargeElapsed = 0;
+            enemyChargeHitPlayer = false;
+            enemyVelocity.copy(enemyChargeDirection).multiplyScalar(enemySettings.chargeSpeed);
+          }
         }
       }
       enemyPreparationProgress = enemyPreparationState === "windup"
         ? clamp(enemyPreparationElapsed / enemySettings.anticipationDuration, 0, 1)
-        : enemyPreparationState === "ready" ? 1 : 0;
+        : enemyPreparationState === "charging" ? 1 : 0;
 
       enemyTargetVelocity.set(0, 0);
-      if (enemyPursuing && enemyPreparationState === "pursuit" && distance > enemySettings.stopDistance) {
+      if (enemyPreparationState === "charging") {
+        enemyTargetVelocity.copy(enemyChargeDirection).multiplyScalar(enemySettings.chargeSpeed);
+      } else if (enemyPursuing && enemyPreparationState === "pursuit" && distance > enemySettings.stopDistance) {
         enemyDesiredDirection.set(toPlayerX / distance, toPlayerZ / distance);
         const approach = clamp((distance - enemySettings.stopDistance) / 3, 0, 1);
         enemyTargetVelocity.copy(enemyDesiredDirection).multiplyScalar(enemySettings.maxSpeed * approach);
@@ -1733,24 +1777,50 @@
       if (enemyPursuing && enemyPreparationState === "pursuit" && distance <= enemySettings.stopDistance) {
         enemyVelocity.set(0, 0);
       }
+      const startX = enemy.position.x;
+      const startZ = enemy.position.z;
       const moveX = enemyVelocity.x * delta;
       const moveZ = enemyVelocity.y * delta;
       const towardPlayer = distance > 0
         ? (moveX * toPlayerX + moveZ * toPlayerZ) / distance
         : 0;
-      const allowedApproach = enemyPursuing
-        ? enemyPreparationState === "pursuit" ? Math.max(0, distance - enemySettings.stopDistance) : 0
-        : Infinity;
-      const movementScale = enemyPreparationState !== "pursuit" && enemyPursuing
-        ? 0
-        : towardPlayer > allowedApproach && towardPlayer > 0 ? allowedApproach / towardPlayer : 1;
+      let movementScale = 1;
+      if (enemyPreparationState === "windup" || enemyPreparationState === "recovery") {
+        movementScale = 0;
+      } else if (enemyPreparationState === "pursuit" && enemyPursuing) {
+        const allowedApproach = Math.max(0, distance - enemySettings.stopDistance);
+        if (towardPlayer > allowedApproach && towardPlayer > 0) movementScale = allowedApproach / towardPlayer;
+      }
       enemy.position.x += moveX * movementScale;
       enemy.position.z += moveZ * movementScale;
 
+      if (enemyPreparationState === "charging" && !enemyChargeHitPlayer) {
+        const segmentX = enemy.position.x - startX;
+        const segmentZ = enemy.position.z - startZ;
+        const segmentLengthSquared = segmentX * segmentX + segmentZ * segmentZ;
+        const playerOffsetX = crab.position.x - startX;
+        const playerOffsetZ = crab.position.z - startZ;
+        const closestT = segmentLengthSquared > 0
+          ? clamp((playerOffsetX * segmentX + playerOffsetZ * segmentZ) / segmentLengthSquared, 0, 1)
+          : 0;
+        const closestX = startX + segmentX * closestT;
+        const closestZ = startZ + segmentZ * closestT;
+        const hitX = crab.position.x - closestX;
+        const hitZ = crab.position.z - closestZ;
+        if (hitX * hitX + hitZ * hitZ <= enemySettings.chargeHitRadius ** 2) {
+          enemyChargeHitPlayer = true;
+          damagePlayer(enemySettings.chargeDamage, "attack");
+          finishEnemyCharge();
+        }
+      }
+
       enemy.position.y = terrainHeight(enemy.position.x, enemy.position.z);
       enemySpeedRatio = clamp(enemyVelocity.length() / enemySettings.maxSpeed, 0, 1);
-      if (enemyVelocity.lengthSq() > 0.01) {
-        const heading = Math.atan2(enemyVelocity.x, enemyVelocity.y);
+      const facingDirection = enemyPreparationState === "windup" || enemyPreparationState === "charging"
+        ? enemyChargeDirection
+        : enemyVelocity;
+      if (facingDirection.lengthSq() > 0.01) {
+        const heading = Math.atan2(facingDirection.x, facingDirection.y);
         const headingDelta = Math.atan2(
           Math.sin(heading - enemy.rotation.y),
           Math.cos(heading - enemy.rotation.y)
@@ -2122,13 +2192,17 @@
       }
 
       const enemyBreath = Math.sin(elapsed * 1.08 + 0.6);
-      const enemyPrepTarget = enemyPreparationState === "pursuit" ? 0 : 1;
+      const enemyPrepTarget = enemyPreparationState === "windup" || enemyPreparationState === "charging" ? 1 : 0;
       enemyPreparationBlend += (enemyPrepTarget - enemyPreparationBlend) * (1 - Math.exp(-7 * delta));
       const prepPose = enemyPreparationBlend * (0.2 + enemyPreparationProgress * 0.8);
-      const enemyWalkingBlend = enemySpeedRatio * (1 - enemyPreparationBlend);
+      const enemyChargePose = enemyPreparationState === "charging" ? 1 : 0;
+      const enemyWalkingBlend = enemySpeedRatio
+        * (enemyPreparationState === "charging" ? 1 : 1 - enemyPreparationBlend);
       const enemyStep = Math.sin(enemyGaitPhase * 2) * enemyWalkingBlend;
-      enemyBodyMotion.position.y = enemyBreath * 0.012 + enemyStep * 0.016 - enemyPreparationBlend * 0.032;
-      enemyBodyMotion.rotation.x = Math.sin(elapsed * 0.72) * 0.006 + enemyStep * 0.01 + prepPose * 0.028;
+      enemyBodyMotion.position.y = enemyBreath * 0.012 + enemyStep * 0.016
+        - enemyPreparationBlend * 0.032 - enemyChargePose * 0.022;
+      enemyBodyMotion.rotation.x = Math.sin(elapsed * 0.72) * 0.006
+        + enemyStep * 0.01 + prepPose * 0.028 + enemyChargePose * 0.04;
       enemyBodyMotion.rotation.z = Math.sin(elapsed * 0.54 + 1.2) * 0.008
         + Math.sin(enemyGaitPhase) * enemyWalkingBlend * 0.012;
       enemyBodyMotion.rotation.y = Math.sin(elapsed * 0.38) * 0.012;
@@ -2153,6 +2227,7 @@
         claw.group.rotation.z += (claw.side * (Math.sin(phase * 0.7) * 0.012
           + Math.max(0, stride) * 0.03 + prepPose * 0.3)
           - claw.group.rotation.z) * enemyIdleBlend;
+        claw.group.rotation.x += (enemyChargePose * 0.12 - claw.group.rotation.x) * enemyIdleBlend;
         const open = 0.045 + Math.sin(phase * 1.18) * 0.035 + enemyWalkingBlend * 0.012
           + prepPose * (0.06 + Math.sin(enemyPreparationProgress * Math.PI) * 0.045);
         claw.upperJaw.rotation.x += (-open - claw.upperJaw.rotation.x) * enemyIdleBlend;
