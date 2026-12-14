@@ -694,6 +694,7 @@
       { attach: [0.48, 0.78, 0.02], knee: [1.2, 0.47, 0.02], foot: [1.58, 0.075, -0.12], radius: 0.135 },
       { attach: [0.42, 0.69, -0.22], knee: [1.0, 0.4, -0.5], foot: [1.31, 0.075, -0.88], radius: 0.12 }
     ];
+    const animatedLegs = [];
     for (let side of [-1, 1]) {
       for (let index = 0; index < walkingLegs.length; index++) {
         const leg = walkingLegs[index];
@@ -701,16 +702,29 @@
         const attach = mirror(leg.attach);
         const knee = mirror(leg.knee);
         const foot = mirror(leg.foot);
+        const legGroup = new THREE.Group();
+        legGroup.position.copy(attach);
+        crab.add(legGroup);
+        const localPoint = (point) => point.clone().sub(attach);
         const upperMid = attach.clone().lerp(knee, 0.52);
         upperMid.y += 0.07;
         const lowerMid = knee.clone().lerp(foot, 0.48);
         lowerMid.y += 0.05;
-        addCrabMesh(crab, tubeGeometry([attach, upperMid, knee], leg.radius, 10, 16), crabMaterial, [0, 0, 0]);
-        addCrabMesh(crab, tubeGeometry([knee, lowerMid, foot], leg.radius * 0.78, 10, 16), crabHighlightMaterial, [0, 0, 0]);
-        addCrabMesh(crab, legJointGeometry, crabHighlightMaterial,
-          [knee.x, knee.y, knee.z], [leg.radius * 1.17, leg.radius * 1.17, leg.radius * 1.17]);
+        addCrabMesh(legGroup, tubeGeometry([attach, upperMid, knee].map(localPoint), leg.radius, 10, 16),
+          crabMaterial, [0, 0, 0]);
+        addCrabMesh(legGroup, tubeGeometry([knee, lowerMid, foot].map(localPoint), leg.radius * 0.78, 10, 16),
+          crabHighlightMaterial, [0, 0, 0]);
+        addCrabMesh(legGroup, legJointGeometry, crabHighlightMaterial,
+          [knee.x - attach.x, knee.y - attach.y, knee.z - attach.z],
+          [leg.radius * 1.17, leg.radius * 1.17, leg.radius * 1.17]);
         const toe = foot.clone().add(new THREE.Vector3(side * 0.13, -0.025, index === 0 ? 0.22 : -0.12));
-        addCrabMesh(crab, tubeGeometry([foot, foot.clone().lerp(toe, 0.55), toe], leg.radius * 0.42, 8, 9), crabMaterial, [0, 0, 0]);
+        addCrabMesh(legGroup, tubeGeometry([foot, foot.clone().lerp(toe, 0.55), toe].map(localPoint),
+          leg.radius * 0.42, 8, 9), crabMaterial, [0, 0, 0]);
+        animatedLegs.push({
+          group: legGroup,
+          side,
+          phaseOffset: index * Math.PI * 2 / 3 + (side === 1 ? Math.PI : 0)
+        });
       }
     }
 
@@ -977,6 +991,7 @@
     addEventListener("blur", () => pressedKeys.clear());
 
     const clock = new THREE.Clock();
+    let gaitPhase = 0;
     renderer.setAnimationLoop(() => {
       const delta = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.elapsedTime;
@@ -1022,6 +1037,19 @@
         const heading = Math.atan2(playerVelocity.x, playerVelocity.y);
         const headingDelta = Math.atan2(Math.sin(heading - crab.rotation.y), Math.cos(heading - crab.rotation.y));
         crab.rotation.y += headingDelta * (1 - Math.exp(-playerSettings.turnSharpness * delta));
+      }
+      const speedRatio = clamp(playerVelocity.length() / playerSettings.maxSpeed, 0, 1);
+      if (speedRatio > 0.015) {
+        gaitPhase += delta * Math.PI * 2 * (0.45 + speedRatio * 1.1);
+      }
+      const gaitBlend = 1 - Math.exp(-12 * delta);
+      for (const leg of animatedLegs) {
+        const phase = gaitPhase + leg.phaseOffset;
+        const stride = Math.sin(phase) * speedRatio;
+        const lift = Math.max(0, Math.cos(phase)) * speedRatio;
+        const sideLift = leg.side * lift * 0.12;
+        leg.group.rotation.y += (stride * 0.14 - leg.group.rotation.y) * gaitBlend;
+        leg.group.rotation.z += (sideLift - leg.group.rotation.z) * gaitBlend;
       }
 
       const position = particleGeometry.attributes.position;
