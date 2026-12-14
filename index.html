@@ -76,7 +76,7 @@
       font-variant-numeric: tabular-nums;
       letter-spacing: .04em;
     }
-    .health-track {
+    .health-track, .durability-track {
       height: 7px;
       overflow: hidden;
       border: 1px solid rgba(183, 226, 214, .18);
@@ -84,17 +84,28 @@
       background: rgba(1, 18, 27, .7);
       box-shadow: inset 0 1px 3px rgba(0, 0, 0, .35);
     }
-    .health-fill {
+    .durability-heading { margin-top: 12px; }
+    .health-fill, .durability-fill {
       width: 100%;
       height: 100%;
       border-radius: inherit;
+      transition: width .3s ease, background .3s ease;
+    }
+    .health-fill {
       background: linear-gradient(90deg, #51c2a0, #9ce0b4);
       box-shadow: 0 0 12px rgba(90, 215, 173, .35);
-      transition: width .3s ease, background .3s ease;
     }
     .health-fill[data-low="true"] {
       background: linear-gradient(90deg, #df795f, #f3bb76);
       box-shadow: 0 0 12px rgba(240, 145, 98, .32);
+    }
+    .durability-fill {
+      background: linear-gradient(90deg, #c99a51, #f1d78d);
+      box-shadow: 0 0 12px rgba(227, 187, 103, .3);
+    }
+    .durability-fill[data-low="true"] {
+      background: linear-gradient(90deg, #c96e50, #e6a05d);
+      box-shadow: 0 0 12px rgba(227, 136, 86, .3);
     }
     .vignette {
       position: fixed;
@@ -131,6 +142,21 @@
       aria-valuenow="100"
     >
       <div class="health-fill" id="health-fill" aria-hidden="true"></div>
+    </div>
+    <div class="health-heading durability-heading">
+      <span class="health-label">Shell</span>
+      <span class="health-value" id="durability-value">100 / 100</span>
+    </div>
+    <div
+      class="durability-track"
+      id="durability-meter"
+      role="meter"
+      aria-label="Shell durability"
+      aria-valuemin="0"
+      aria-valuemax="100"
+      aria-valuenow="100"
+    >
+      <div class="durability-fill" id="durability-fill" aria-hidden="true"></div>
     </div>
   </section>
   <div class="vignette" aria-hidden="true"></div>
@@ -1254,6 +1280,9 @@
     const healthFill = document.querySelector("#health-fill");
     const healthValue = document.querySelector("#health-value");
     const healthMeter = document.querySelector("#health-meter");
+    const durabilityFill = document.querySelector("#durability-fill");
+    const durabilityValue = document.querySelector("#durability-value");
+    const durabilityMeter = document.querySelector("#durability-meter");
     function updateHealthHud(health, maxHealth) {
       const ratio = maxHealth > 0 ? clamp(health / maxHealth, 0, 1) : 0;
       healthFill.style.width = `${ratio * 100}%`;
@@ -1265,6 +1294,18 @@
     updateHealthHud(playerHealth, playerMaxHealth);
     window.addEventListener("player-health-change", (event) => {
       updateHealthHud(event.detail.health, event.detail.maxHealth);
+    });
+    function updateDurabilityHud(durability, maxDurability) {
+      const ratio = maxDurability > 0 ? clamp(durability / maxDurability, 0, 1) : 0;
+      durabilityFill.style.width = `${ratio * 100}%`;
+      durabilityFill.dataset.low = String(ratio <= 0.25);
+      durabilityValue.textContent = `${durability} / ${maxDurability}`;
+      durabilityMeter.setAttribute("aria-valuemax", String(maxDurability));
+      durabilityMeter.setAttribute("aria-valuenow", String(durability));
+    }
+    updateDurabilityHud(shellDurability, shellMaxDurability);
+    window.addEventListener("shell-durability-change", (event) => {
+      updateDurabilityHud(event.detail.durability, event.detail.maxDurability);
     });
 
     addEventListener("keydown", (event) => {
