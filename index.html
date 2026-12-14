@@ -992,6 +992,7 @@
     let targetPitch = 0.24;
     let currentPitch = targetPitch;
     let dragging = false;
+    let blocking = false;
     let previousPointerX = 0;
     let previousPointerY = 0;
     const cameraTarget = crab.position.clone().add(new THREE.Vector3(0, cameraSettings.lookHeight, 0));
@@ -1050,6 +1051,12 @@
     let dragStartY = 0;
     let pointerMoved = false;
     canvas.addEventListener("pointerdown", (event) => {
+      if (event.button === 2) {
+        event.preventDefault();
+        blocking = !playerDefeated;
+        canvas.setPointerCapture(event.pointerId);
+        return;
+      }
       if (event.button !== 0) return;
       dragging = true;
       previousPointerX = event.clientX;
@@ -1083,8 +1090,19 @@
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
       if (shouldAttack) triggerClawAttack();
     };
-    canvas.addEventListener("pointerup", (event) => stopDragging(event, true));
-    canvas.addEventListener("pointercancel", (event) => stopDragging(event));
+    canvas.addEventListener("pointerup", (event) => {
+      if (event.button === 2) {
+        blocking = false;
+        if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+        return;
+      }
+      stopDragging(event, true);
+    });
+    canvas.addEventListener("pointercancel", (event) => {
+      blocking = false;
+      stopDragging(event);
+    });
+    canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 
     const movementKeys = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"]);
     const pressedKeys = new Set();
@@ -1216,11 +1234,15 @@
     addEventListener("keyup", (event) => {
       if (movementKeys.has(event.code)) pressedKeys.delete(event.code);
     });
-    addEventListener("blur", () => pressedKeys.clear());
+    addEventListener("blur", () => {
+      pressedKeys.clear();
+      blocking = false;
+    });
 
     const clock = new THREE.Clock();
     let gaitPhase = 0;
     let smoothedTurnRate = 0;
+    let blockBlend = 0;
     renderer.setAnimationLoop(() => {
       const delta = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.elapsedTime;
@@ -1305,7 +1327,7 @@
       }
       const breathing = Math.sin(elapsed * 1.42);
       const stepBob = Math.sin(gaitPhase * 2) * speedRatio;
-      bodyMotion.position.y = breathing * 0.012 + stepBob * 0.017;
+      bodyMotion.position.y = breathing * 0.012 + stepBob * 0.017 - blockBlend * 0.025;
       bodyMotion.scale.y = 1 + breathing * 0.005 + Math.sin(gaitPhase * 2 + 0.7) * speedRatio * 0.002;
       bodyMotion.rotation.x = Math.sin(elapsed * 1.42 + 0.8) * 0.005 + stepBob * 0.012;
       bodyMotion.rotation.z = Math.sin(elapsed * 0.96 + 1.3) * 0.005
@@ -1381,6 +1403,16 @@
 
       crab.updateWorldMatrix(true, false);
       const cameraFocus = crab.worldToLocal(camera.position.clone());
+      const blockTarget = blocking && !playerDefeated ? 1 : 0;
+      blockBlend += (blockTarget - blockBlend) * (1 - Math.exp(-11 * delta));
+      const shellYaw = clamp(Math.atan2(cameraFocus.x, -cameraFocus.z), -0.42, 0.42) * blockBlend;
+      const shellPitch = clamp(Math.atan2(cameraFocus.y, Math.max(0.001, -cameraFocus.z)), 0.08, 0.38) * blockBlend;
+      const shellBlend = 1 - Math.exp(-12 * delta);
+      shell.rotation.y += (shellYaw - shell.rotation.y) * shellBlend;
+      shell.rotation.x += (shellPitch - shell.rotation.x) * shellBlend;
+      shell.position.y += (1.23 + blockBlend * 0.12 - shell.position.y) * shellBlend;
+      shell.position.z += (-0.3 + blockBlend * 0.06 - shell.position.z) * shellBlend;
+
       const eyeBlend = 1 - Math.exp(-7 * delta);
       for (const eye of eyeRigs) {
         const focus = cameraFocus.clone().sub(eye.eyeCenter);
