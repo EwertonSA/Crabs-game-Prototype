@@ -1312,6 +1312,62 @@
       enemyAntennae.push({ group: antennaGroup, side });
     }
 
+    const enemyStunEffect = new THREE.Group();
+    const enemyStunEffectMaterials = [
+      new THREE.MeshBasicMaterial({
+        color: "#baffec",
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+        side: THREE.DoubleSide
+      }),
+      new THREE.MeshBasicMaterial({
+        color: "#ffe9a8",
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false
+      })
+    ];
+    const enemyStunRings = [
+      new THREE.Mesh(new THREE.TorusGeometry(0.82, 0.035, 10, 64), enemyStunEffectMaterials[0]),
+      new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.025, 10, 56), enemyStunEffectMaterials[1])
+    ];
+    enemyStunRings[0].rotation.x = Math.PI / 2;
+    enemyStunRings[0].position.y = 0.88;
+    enemyStunRings[1].rotation.x = Math.PI / 2;
+    enemyStunRings[1].position.y = 1.18;
+    enemyStunEffect.add(...enemyStunRings);
+    const enemyStunSparks = [];
+    for (let index = 0; index < 8; index++) {
+      const angle = index / 8 * Math.PI * 2;
+      const direction = new THREE.Vector3(Math.cos(angle), 0.22 + (index % 2) * 0.12, Math.sin(angle)).normalize();
+      const spark = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(0.075, 1),
+        enemyStunEffectMaterials[index % 2]
+      );
+      enemyStunEffect.add(spark);
+      enemyStunSparks.push({ mesh: spark, direction });
+    }
+    enemyStunEffect.visible = false;
+    enemy.add(enemyStunEffect);
+    const enemyStunEffectDuration = 0.78;
+    let enemyStunEffectElapsed = enemyStunEffectDuration;
+    function triggerEnemyStunEffect() {
+      enemyStunEffect.visible = true;
+      enemyStunEffectElapsed = 0;
+      enemyStunEffectMaterials[0].opacity = 0.95;
+      enemyStunEffectMaterials[1].opacity = 0.82;
+      for (const ring of enemyStunRings) ring.scale.setScalar(0.58);
+      for (const spark of enemyStunSparks) {
+        spark.mesh.position.set(0, 0.92, 0);
+        spark.mesh.scale.setScalar(1);
+      }
+    }
+
     const rayVertex = `
       varying vec2 vUv;
       void main() {
@@ -1680,7 +1736,8 @@
       chargeHitRadius: 2.05,
       chargeDamage: 24,
       recoveryDuration: 0.78,
-      chargeCooldown: 1.2
+      chargeCooldown: 1.2,
+      stunDuration: 2
     };
     const enemyVelocity = new THREE.Vector2();
     const enemyTargetVelocity = new THREE.Vector2();
@@ -1698,6 +1755,8 @@
     let enemyRecoveryElapsed = 0;
     let enemyChargeCooldownRemaining = 0;
     let enemyChargeHitPlayer = false;
+    let enemyStunRemaining = 0;
+    let enemyStaggerBlend = 0;
 
     function finishEnemyCharge() {
       enemyPreparationState = "recovery";
@@ -1707,6 +1766,16 @@
       enemyChargeCooldownRemaining = enemySettings.chargeCooldown;
     }
 
+    function stunLunger() {
+      enemyPreparationState = "stunned";
+      enemyStunRemaining = enemySettings.stunDuration;
+      enemyPreparationElapsed = 0;
+      enemyVelocity.set(0, 0);
+      enemyTargetVelocity.set(0, 0);
+      enemyChargeCooldownRemaining = Math.max(enemyChargeCooldownRemaining, enemySettings.chargeCooldown);
+      triggerEnemyStunEffect();
+    }
+
     function updateEnemyPursuit(delta) {
       enemyChargeCooldownRemaining = Math.max(0, enemyChargeCooldownRemaining - delta);
       const toPlayerX = crab.position.x - enemy.position.x;
@@ -1714,7 +1783,13 @@
       const distance = Math.hypot(toPlayerX, toPlayerZ);
       enemyPursuing = !playerDefeated && distance <= enemySettings.detectionRange;
 
-      if (enemyPreparationState === "charging") {
+      if (enemyPreparationState === "stunned") {
+        enemyStunRemaining = Math.max(0, enemyStunRemaining - delta);
+        if (enemyStunRemaining === 0) {
+          enemyPreparationState = "pursuit";
+          enemyChargeCooldownRemaining = Math.max(enemyChargeCooldownRemaining, 0.6);
+        }
+      } else if (enemyPreparationState === "charging") {
         enemyChargeElapsed += delta;
         if (enemyChargeElapsed >= enemySettings.chargeDuration) finishEnemyCharge();
       } else if (enemyPreparationState === "recovery") {
@@ -1785,7 +1860,9 @@
         ? (moveX * toPlayerX + moveZ * toPlayerZ) / distance
         : 0;
       let movementScale = 1;
-      if (enemyPreparationState === "windup" || enemyPreparationState === "recovery") {
+      if (enemyPreparationState === "windup"
+        || enemyPreparationState === "recovery"
+        || enemyPreparationState === "stunned") {
         movementScale = 0;
       } else if (enemyPreparationState === "pursuit" && enemyPursuing) {
         const allowedApproach = Math.max(0, distance - enemySettings.stopDistance);
@@ -1809,8 +1886,16 @@
         const hitZ = crab.position.z - closestZ;
         if (hitX * hitX + hitZ * hitZ <= enemySettings.chargeHitRadius ** 2) {
           enemyChargeHitPlayer = true;
-          damagePlayer(enemySettings.chargeDamage, "attack");
-          finishEnemyCharge();
+          let perfectlyParried = false;
+          const capturePerfectParry = () => { perfectlyParried = true; };
+          window.addEventListener("player-perfect-parry", capturePerfectParry);
+          try {
+            damagePlayer(enemySettings.chargeDamage, "attack");
+          } finally {
+            window.removeEventListener("player-perfect-parry", capturePerfectParry);
+          }
+          if (perfectlyParried) stunLunger();
+          else finishEnemyCharge();
         }
       }
 
@@ -2194,18 +2279,24 @@
       const enemyBreath = Math.sin(elapsed * 1.08 + 0.6);
       const enemyPrepTarget = enemyPreparationState === "windup" || enemyPreparationState === "charging" ? 1 : 0;
       enemyPreparationBlend += (enemyPrepTarget - enemyPreparationBlend) * (1 - Math.exp(-7 * delta));
+      const enemyStunTarget = enemyPreparationState === "stunned" ? 1 : 0;
+      enemyStaggerBlend += (enemyStunTarget - enemyStaggerBlend) * (1 - Math.exp(-12 * delta));
       const prepPose = enemyPreparationBlend * (0.2 + enemyPreparationProgress * 0.8);
       const enemyChargePose = enemyPreparationState === "charging" ? 1 : 0;
       const enemyWalkingBlend = enemySpeedRatio
         * (enemyPreparationState === "charging" ? 1 : 1 - enemyPreparationBlend);
       const enemyStep = Math.sin(enemyGaitPhase * 2) * enemyWalkingBlend;
-      enemyBodyMotion.position.y = enemyBreath * 0.012 + enemyStep * 0.016
+      const staggerShake = Math.sin(elapsed * 22) * enemyStaggerBlend;
+      enemyBodyMotion.position.y = enemyBreath * 0.012 + enemyStep * 0.016 + staggerShake * 0.012
         - enemyPreparationBlend * 0.032 - enemyChargePose * 0.022;
       enemyBodyMotion.rotation.x = Math.sin(elapsed * 0.72) * 0.006
-        + enemyStep * 0.01 + prepPose * 0.028 + enemyChargePose * 0.04;
+        + enemyStep * 0.01 + prepPose * 0.028 + enemyChargePose * 0.04
+        + enemyStaggerBlend * 0.075 + staggerShake * 0.035;
       enemyBodyMotion.rotation.z = Math.sin(elapsed * 0.54 + 1.2) * 0.008
-        + Math.sin(enemyGaitPhase) * enemyWalkingBlend * 0.012;
-      enemyBodyMotion.rotation.y = Math.sin(elapsed * 0.38) * 0.012;
+        + Math.sin(enemyGaitPhase) * enemyWalkingBlend * 0.012
+        + Math.sin(elapsed * 15) * enemyStaggerBlend * 0.11;
+      enemyBodyMotion.rotation.y = Math.sin(elapsed * 0.38) * 0.012
+        + Math.sin(elapsed * 18 + 0.8) * enemyStaggerBlend * 0.055;
 
       const enemyIdleBlend = 1 - Math.exp(-5.5 * delta);
       for (const leg of enemyLegs) {
@@ -2213,8 +2304,9 @@
           * (1 - enemyWalkingBlend * 0.55 - enemyPreparationBlend * 0.35);
         const stride = Math.sin(enemyGaitPhase + leg.phase) * enemyWalkingBlend;
         const lift = Math.max(0, Math.cos(enemyGaitPhase + leg.phase)) * enemyWalkingBlend * 0.075;
-        const targetYaw = leg.side * (idleSway * 0.022 + stride * 0.1 - prepPose * 0.025);
-        const targetRoll = leg.side * (idleSway * 0.016 + lift + prepPose * 0.045);
+        const twitch = Math.sin(elapsed * 18 + leg.phase) * enemyStaggerBlend;
+        const targetYaw = leg.side * (idleSway * 0.022 + stride * 0.1 - prepPose * 0.025 + twitch * 0.05);
+        const targetRoll = leg.side * (idleSway * 0.016 + lift + prepPose * 0.045 + twitch * 0.04);
         leg.group.rotation.y += (targetYaw - leg.group.rotation.y) * enemyIdleBlend;
         leg.group.rotation.z += (targetRoll - leg.group.rotation.z) * enemyIdleBlend;
       }
@@ -2222,14 +2314,17 @@
         const phase = elapsed * 0.82 + claw.phase;
         const sway = Math.sin(phase);
         const stride = Math.sin(enemyGaitPhase * 1.15 + claw.phase) * enemyWalkingBlend;
-        claw.group.rotation.y += (claw.side * (sway * 0.018 + stride * 0.055) - claw.side * prepPose * 0.17
+        const flinch = Math.sin(elapsed * 20 + claw.phase) * enemyStaggerBlend;
+        claw.group.rotation.y += (claw.side * (sway * 0.018 + stride * 0.055 + flinch * 0.08)
+          - claw.side * prepPose * 0.17
           - claw.group.rotation.y) * enemyIdleBlend;
         claw.group.rotation.z += (claw.side * (Math.sin(phase * 0.7) * 0.012
-          + Math.max(0, stride) * 0.03 + prepPose * 0.3)
+          + Math.max(0, stride) * 0.03 + prepPose * 0.3 + Math.abs(flinch) * 0.12)
           - claw.group.rotation.z) * enemyIdleBlend;
         claw.group.rotation.x += (enemyChargePose * 0.12 - claw.group.rotation.x) * enemyIdleBlend;
         const open = 0.045 + Math.sin(phase * 1.18) * 0.035 + enemyWalkingBlend * 0.012
-          + prepPose * (0.06 + Math.sin(enemyPreparationProgress * Math.PI) * 0.045);
+          + prepPose * (0.06 + Math.sin(enemyPreparationProgress * Math.PI) * 0.045)
+          + Math.abs(flinch) * 0.05;
         claw.upperJaw.rotation.x += (-open - claw.upperJaw.rotation.x) * enemyIdleBlend;
         claw.lowerJaw.rotation.x += (open - claw.lowerJaw.rotation.x) * enemyIdleBlend;
       }
@@ -2255,6 +2350,25 @@
       }
       position.needsUpdate = true;
       for (const ray of rays.children) ray.material.uniforms.uTime.value = elapsed;
+      if (enemyStunEffect.visible) {
+        enemyStunEffectElapsed += delta;
+        const progress = clamp(enemyStunEffectElapsed / enemyStunEffectDuration, 0, 1);
+        enemyStunRings[0].scale.setScalar(0.58 + progress * 1.65);
+        enemyStunRings[1].scale.setScalar(0.58 + progress * 1.25);
+        enemyStunRings[0].rotation.z += delta * 0.55;
+        enemyStunRings[1].rotation.z -= delta * 0.8;
+        enemyStunEffectMaterials[0].opacity = (1 - progress) * 0.95;
+        enemyStunEffectMaterials[1].opacity = (1 - progress) * 0.82;
+        for (const spark of enemyStunSparks) {
+          spark.mesh.position.copy(spark.direction).multiplyScalar(0.42 + progress * 1.05);
+          spark.mesh.position.y += 0.92;
+          spark.mesh.scale.setScalar(1 - progress * 0.65);
+        }
+        if (progress >= 1) {
+          enemyStunEffect.visible = false;
+          for (const material of enemyStunEffectMaterials) material.opacity = 0;
+        }
+      }
       if (parryEffect.visible) {
         parryEffectElapsed += delta;
         const progress = clamp(parryEffectElapsed / parryEffectDuration, 0, 1);
