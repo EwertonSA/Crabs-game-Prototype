@@ -1665,6 +1665,115 @@
       return false;
     }
 
+    const enemySettings = {
+      detectionRange: 18,
+      stopDistance: 2.45,
+      maxSpeed: 2.7,
+      acceleration: 5.8,
+      deceleration: 7.2,
+      turnSharpness: 4.2,
+      collisionRadius: 1.12,
+      avoidanceLookahead: 2.1
+    };
+    const enemyVelocity = new THREE.Vector2();
+    const enemyTargetVelocity = new THREE.Vector2();
+    const enemyVelocityChange = new THREE.Vector2();
+    const enemyDesiredDirection = new THREE.Vector2();
+    const enemySteeringAngles = [0, 0.52, -0.52, 1.02, -1.02, 1.55, -1.55, 2.1, -2.1, Math.PI];
+    let enemyPursuing = false;
+    let enemySpeedRatio = 0;
+    let enemyGaitPhase = 0;
+
+    function isEnemyBlocked(x, z) {
+      const arenaX = (x - playerSettings.arenaCenterX) / playerSettings.arenaRadiusX;
+      const arenaZ = (z - playerSettings.arenaCenterZ) / playerSettings.arenaRadiusZ;
+      if (arenaX * arenaX + arenaZ * arenaZ > 1) return true;
+      for (const bounds of movementColliders) {
+        const closestX = clamp(x, bounds.min.x, bounds.max.x);
+        const closestZ = clamp(z, bounds.min.z, bounds.max.z);
+        const dx = x - closestX;
+        const dz = z - closestZ;
+        if (dx * dx + dz * dz < enemySettings.collisionRadius ** 2) return true;
+      }
+      return false;
+    }
+
+    function chooseEnemyDirection(desired) {
+      for (const angle of enemySteeringAngles) {
+        const cosine = Math.cos(angle);
+        const sine = Math.sin(angle);
+        const x = desired.x * cosine - desired.y * sine;
+        const z = desired.x * sine + desired.y * cosine;
+        let clear = true;
+        for (let step = 1; step <= 3; step++) {
+          const distance = enemySettings.avoidanceLookahead * step / 3;
+          if (isEnemyBlocked(enemy.position.x + x * distance, enemy.position.z + z * distance)) {
+            clear = false;
+            break;
+          }
+        }
+        if (clear) return enemyDesiredDirection.set(x, z);
+      }
+      return enemyDesiredDirection.set(0, 0);
+    }
+
+    function updateEnemyPursuit(delta) {
+      const toPlayerX = crab.position.x - enemy.position.x;
+      const toPlayerZ = crab.position.z - enemy.position.z;
+      const distance = Math.hypot(toPlayerX, toPlayerZ);
+      enemyPursuing = !playerDefeated && distance <= enemySettings.detectionRange;
+      enemyTargetVelocity.set(0, 0);
+      if (enemyPursuing && distance > enemySettings.stopDistance) {
+        const desired = enemyDesiredDirection.set(toPlayerX / distance, toPlayerZ / distance);
+        const direction = chooseEnemyDirection(desired);
+        const approach = clamp((distance - enemySettings.stopDistance) / 2, 0, 1);
+        enemyTargetVelocity.copy(direction).multiplyScalar(enemySettings.maxSpeed * approach);
+      }
+
+      enemyVelocityChange.copy(enemyTargetVelocity).sub(enemyVelocity);
+      const maxChange = (enemyTargetVelocity.lengthSq() > 0
+        ? enemySettings.acceleration
+        : enemySettings.deceleration) * delta;
+      if (enemyVelocityChange.length() > maxChange) {
+        enemyVelocity.addScaledVector(enemyVelocityChange.normalize(), maxChange);
+      } else {
+        enemyVelocity.copy(enemyTargetVelocity);
+      }
+
+      const travelX = enemyVelocity.x * delta;
+      const travelZ = enemyVelocity.y * delta;
+      const steps = Math.max(1, Math.ceil(Math.hypot(travelX, travelZ) / 0.2));
+      for (let step = 0; step < steps; step++) {
+        const stepX = travelX / steps;
+        const stepZ = travelZ / steps;
+        const nextX = enemy.position.x + stepX;
+        const nextZ = enemy.position.z + stepZ;
+        if (!isEnemyBlocked(nextX, nextZ)) {
+          enemy.position.x = nextX;
+          enemy.position.z = nextZ;
+          continue;
+        }
+        if (!isEnemyBlocked(nextX, enemy.position.z)) enemy.position.x = nextX;
+        else enemyVelocity.x = 0;
+        if (!isEnemyBlocked(enemy.position.x, nextZ)) enemy.position.z = nextZ;
+        else enemyVelocity.y = 0;
+      }
+
+      enemy.position.y = terrainHeight(enemy.position.x, enemy.position.z);
+      enemySpeedRatio = clamp(enemyVelocity.length() / enemySettings.maxSpeed, 0, 1);
+      if (enemyVelocity.lengthSq() > 0.01) {
+        const heading = Math.atan2(enemyVelocity.x, enemyVelocity.y);
+        const headingDelta = Math.atan2(
+          Math.sin(heading - enemy.rotation.y),
+          Math.cos(heading - enemy.rotation.y)
+        );
+        enemy.rotation.y += headingDelta * (1 - Math.exp(-enemySettings.turnSharpness * delta));
+      }
+      if (enemySpeedRatio > 0.015) {
+        enemyGaitPhase += delta * Math.PI * 2 * (0.7 + enemySpeedRatio * 1.15);
+      }
+    }
+
     const shellInteractionRadius = 3.25;
     let shellReplacementInProgress = false;
     function updateCameraOccluders(root, include) {
@@ -2023,27 +2132,34 @@
         }
       }
 
+      updateEnemyPursuit(delta);
       const enemyBreath = Math.sin(elapsed * 1.08 + 0.6);
-      enemyBodyMotion.position.y = enemyBreath * 0.012;
-      enemyBodyMotion.rotation.x = Math.sin(elapsed * 0.72) * 0.006;
-      enemyBodyMotion.rotation.z = Math.sin(elapsed * 0.54 + 1.2) * 0.008;
+      const enemyStep = Math.sin(enemyGaitPhase * 2) * enemySpeedRatio;
+      enemyBodyMotion.position.y = enemyBreath * 0.012 + enemyStep * 0.016;
+      enemyBodyMotion.rotation.x = Math.sin(elapsed * 0.72) * 0.006 + enemyStep * 0.01;
+      enemyBodyMotion.rotation.z = Math.sin(elapsed * 0.54 + 1.2) * 0.008
+        + Math.sin(enemyGaitPhase) * enemySpeedRatio * 0.012;
       enemyBodyMotion.rotation.y = Math.sin(elapsed * 0.38) * 0.012;
 
       const enemyIdleBlend = 1 - Math.exp(-5.5 * delta);
       for (const leg of enemyLegs) {
-        const sway = Math.sin(elapsed * 1.05 + leg.phase);
-        const lift = Math.max(0, Math.cos(elapsed * 0.83 + leg.phase)) * 0.012;
-        const targetYaw = leg.side * sway * 0.022;
-        const targetRoll = leg.side * (sway * 0.016 + lift);
+        const idleSway = Math.sin(elapsed * 1.05 + leg.phase) * (1 - enemySpeedRatio * 0.55);
+        const stride = Math.sin(enemyGaitPhase + leg.phase) * enemySpeedRatio;
+        const lift = Math.max(0, Math.cos(enemyGaitPhase + leg.phase)) * enemySpeedRatio * 0.075;
+        const targetYaw = leg.side * (idleSway * 0.022 + stride * 0.1);
+        const targetRoll = leg.side * (idleSway * 0.016 + lift);
         leg.group.rotation.y += (targetYaw - leg.group.rotation.y) * enemyIdleBlend;
         leg.group.rotation.z += (targetRoll - leg.group.rotation.z) * enemyIdleBlend;
       }
       for (const claw of enemyClaws) {
         const phase = elapsed * 0.82 + claw.phase;
         const sway = Math.sin(phase);
-        claw.group.rotation.y += (claw.side * sway * 0.018 - claw.group.rotation.y) * enemyIdleBlend;
-        claw.group.rotation.z += (claw.side * Math.sin(phase * 0.7) * 0.012 - claw.group.rotation.z) * enemyIdleBlend;
-        const open = 0.045 + Math.sin(phase * 1.18) * 0.035;
+        const stride = Math.sin(enemyGaitPhase * 1.15 + claw.phase) * enemySpeedRatio;
+        claw.group.rotation.y += (claw.side * (sway * 0.018 + stride * 0.055)
+          - claw.group.rotation.y) * enemyIdleBlend;
+        claw.group.rotation.z += (claw.side * (Math.sin(phase * 0.7) * 0.012 + Math.max(0, stride) * 0.03)
+          - claw.group.rotation.z) * enemyIdleBlend;
+        const open = 0.045 + Math.sin(phase * 1.18) * 0.035 + enemySpeedRatio * 0.012;
         claw.upperJaw.rotation.x += (-open - claw.upperJaw.rotation.x) * enemyIdleBlend;
         claw.lowerJaw.rotation.x += (open - claw.lowerJaw.rotation.x) * enemyIdleBlend;
       }
