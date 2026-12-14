@@ -1001,6 +1001,15 @@
       arenaRadiusX: 34,
       arenaRadiusZ: 39
     };
+    const dashSettings = {
+      duration: 0.28,
+      cooldown: 1.15,
+      peakSpeed: 10.5
+    };
+    const dashDirection = new THREE.Vector2();
+    let dashActive = false;
+    let dashElapsed = 0;
+    let dashCooldownRemaining = 0;
     const movementColliders = [];
     scene.updateMatrixWorld(true);
     scene.traverse((object) => {
@@ -1023,6 +1032,26 @@
     }
 
     addEventListener("keydown", (event) => {
+      if (event.code === "ShiftLeft" || event.code === "ShiftRight") {
+        event.preventDefault();
+        if (event.repeat || dashActive || dashCooldownRemaining > 0) return;
+        const forwardInput = Number(pressedKeys.has("KeyW") || pressedKeys.has("ArrowUp"))
+          - Number(pressedKeys.has("KeyS") || pressedKeys.has("ArrowDown"));
+        const strafeInput = Number(pressedKeys.has("KeyD") || pressedKeys.has("ArrowRight"))
+          - Number(pressedKeys.has("KeyA") || pressedKeys.has("ArrowLeft"));
+        if (forwardInput || strafeInput) {
+          dashDirection.set(
+            -Math.sin(currentYaw) * forwardInput + Math.cos(currentYaw) * strafeInput,
+            -Math.cos(currentYaw) * forwardInput - Math.sin(currentYaw) * strafeInput
+          ).normalize();
+        } else {
+          dashDirection.set(Math.sin(crab.rotation.y), Math.cos(crab.rotation.y));
+        }
+        dashActive = true;
+        dashElapsed = 0;
+        dashCooldownRemaining = dashSettings.cooldown;
+        return;
+      }
       if (!movementKeys.has(event.code)) return;
       event.preventDefault();
       pressedKeys.add(event.code);
@@ -1038,6 +1067,13 @@
     renderer.setAnimationLoop(() => {
       const delta = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.elapsedTime;
+      dashCooldownRemaining = Math.max(0, dashCooldownRemaining - delta);
+      if (dashActive) {
+        dashElapsed += delta;
+        if (dashElapsed >= dashSettings.duration) dashActive = false;
+      }
+      const dashProgress = dashActive ? clamp(dashElapsed / dashSettings.duration, 0, 1) : 0;
+      const dashSpeed = dashActive ? dashSettings.peakSpeed * Math.sin(Math.PI * dashProgress) : 0;
       const forwardInput = Number(pressedKeys.has("KeyW") || pressedKeys.has("ArrowUp"))
         - Number(pressedKeys.has("KeyS") || pressedKeys.has("ArrowDown"));
       const strafeInput = Number(pressedKeys.has("KeyD") || pressedKeys.has("ArrowRight"))
@@ -1063,17 +1099,30 @@
         playerVelocity.copy(targetVelocity);
       }
 
-      const nextX = crab.position.x + playerVelocity.x * delta;
-      const nextZ = crab.position.z + playerVelocity.y * delta;
-      if (!isPlayerBlocked(nextX, nextZ)) {
-        crab.position.x = nextX;
-        crab.position.z = nextZ;
-      } else {
+      const movementX = playerVelocity.x + dashDirection.x * dashSpeed;
+      const movementZ = playerVelocity.y + dashDirection.y * dashSpeed;
+      const travelX = movementX * delta;
+      const travelZ = movementZ * delta;
+      const substeps = Math.max(1, Math.ceil(Math.hypot(travelX, travelZ) / 0.24));
+      let dashBlocked = false;
+      for (let step = 0; step < substeps; step++) {
+        const stepX = travelX / substeps;
+        const stepZ = travelZ / substeps;
+        const nextX = crab.position.x + stepX;
+        const nextZ = crab.position.z + stepZ;
+        if (!isPlayerBlocked(nextX, nextZ)) {
+          crab.position.x = nextX;
+          crab.position.z = nextZ;
+          continue;
+        }
         if (!isPlayerBlocked(nextX, crab.position.z)) crab.position.x = nextX;
         else playerVelocity.x = 0;
         if (!isPlayerBlocked(crab.position.x, nextZ)) crab.position.z = nextZ;
         else playerVelocity.y = 0;
+        dashBlocked = true;
+        break;
       }
+      if (dashBlocked) dashActive = false;
       const groundHeight = terrainHeight(crab.position.x, crab.position.z);
       crab.position.y += (groundHeight - crab.position.y) * (1 - Math.exp(-18 * delta));
       let turnRate = 0;
@@ -1084,7 +1133,7 @@
         crab.rotation.y += turnDelta;
         turnRate = turnDelta / Math.max(delta, 0.001);
       }
-      const speedRatio = clamp(playerVelocity.length() / playerSettings.maxSpeed, 0, 1);
+      const speedRatio = clamp(Math.hypot(movementX, movementZ) / playerSettings.maxSpeed, 0, 1);
       smoothedTurnRate += (turnRate - smoothedTurnRate) * (1 - Math.exp(-8 * delta));
       if (speedRatio > 0.015) {
         gaitPhase += delta * Math.PI * 2 * (0.45 + speedRatio * 1.1);
