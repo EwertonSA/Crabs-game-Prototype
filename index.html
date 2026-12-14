@@ -1010,6 +1010,9 @@
     let dashActive = false;
     let dashElapsed = 0;
     let dashCooldownRemaining = 0;
+    const playerMaxHealth = 100;
+    let playerHealth = playerMaxHealth;
+    let playerDefeated = false;
     const movementColliders = [];
     scene.updateMatrixWorld(true);
     scene.traverse((object) => {
@@ -1031,7 +1034,45 @@
       return false;
     }
 
+    function damagePlayer(amount) {
+      if (typeof amount !== "number" || !Number.isFinite(amount)) {
+        throw new TypeError("Damage must be a finite number.");
+      }
+      if (amount < 0) throw new RangeError("Damage cannot be negative.");
+      if (playerDefeated || amount === 0) return playerHealth;
+
+      playerHealth = Math.max(0, playerHealth - amount);
+      window.dispatchEvent(new CustomEvent("player-health-change", {
+        detail: { health: playerHealth, maxHealth: playerMaxHealth }
+      }));
+      if (playerHealth === 0) {
+        playerDefeated = true;
+        crab.userData.defeated = true;
+        pressedKeys.clear();
+        playerVelocity.set(0, 0);
+        targetVelocity.set(0, 0);
+        dashActive = false;
+        dashElapsed = 0;
+        dashCooldownRemaining = 0;
+        window.dispatchEvent(new CustomEvent("player-defeated"));
+      }
+      return playerHealth;
+    }
+
+    Object.defineProperties(window, {
+      damagePlayer: { value: damagePlayer },
+      playerHealth: { get: () => playerHealth },
+      playerMaxHealth: { value: playerMaxHealth },
+      playerDefeated: { get: () => playerDefeated }
+    });
+
     addEventListener("keydown", (event) => {
+      if (playerDefeated) {
+        if (movementKeys.has(event.code) || event.code === "ShiftLeft" || event.code === "ShiftRight") {
+          event.preventDefault();
+        }
+        return;
+      }
       if (event.code === "ShiftLeft" || event.code === "ShiftRight") {
         event.preventDefault();
         if (event.repeat || dashActive || dashCooldownRemaining > 0) return;
