@@ -659,7 +659,7 @@
     const crab = new THREE.Group();
     crab.position.set(0, terrainHeight(0, 1.5), 1.5);
     crab.scale.setScalar(1.35);
-    crab.rotation.y = -0.035;
+    crab.rotation.y = Math.PI - 0.035;
     scene.add(crab);
 
     const shell = new THREE.Group();
@@ -845,9 +845,92 @@
     );
     scene.add(particles);
 
+    const cameraSettings = {
+      distance: 8.2,
+      lookHeight: 1.25,
+      horizontalSensitivity: 0.003,
+      verticalSensitivity: 0.0024,
+      minPitch: -0.12,
+      maxPitch: 0.78,
+      followSharpness: 8,
+      collisionRadius: 0.48,
+      minDistance: 0.35
+    };
+    let targetYaw = 0;
+    let currentYaw = 0;
+    let targetPitch = 0.24;
+    let currentPitch = targetPitch;
+    let dragging = false;
+    let previousPointerX = 0;
+    let previousPointerY = 0;
+    const cameraTarget = crab.position.clone().add(new THREE.Vector3(0, cameraSettings.lookHeight, 0));
+    const desiredTarget = cameraTarget.clone();
+    const desiredCamera = new THREE.Vector3();
+    const collisionCamera = new THREE.Vector3();
+    const cameraRaycaster = new THREE.Raycaster();
+    const cameraOccluders = [];
+    const crabParts = new Set();
+    crab.traverse((part) => crabParts.add(part));
+    scene.traverse((object) => {
+      if (!object.isMesh || crabParts.has(object)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      if (materials.some((material) => material.transparent)) return;
+      cameraOccluders.push(object);
+    });
+
+    function resolveCameraCollision(origin, position, output) {
+      const direction = position.clone().sub(origin);
+      const distance = direction.length();
+      direction.normalize();
+      cameraRaycaster.set(origin, direction);
+      cameraRaycaster.near = 0.15;
+      cameraRaycaster.far = distance;
+      const obstruction = cameraRaycaster.intersectObjects(cameraOccluders, false)
+        .find((hit) => hit.distance > cameraRaycaster.near);
+      const safeDistance = obstruction
+        ? Math.max(cameraSettings.minDistance, obstruction.distance - cameraSettings.collisionRadius)
+        : distance;
+      output.copy(origin).addScaledVector(direction, Math.min(distance, safeDistance));
+      return Boolean(obstruction);
+    }
+
+    const canvas = renderer.domElement;
+    canvas.style.cursor = "grab";
+    canvas.style.touchAction = "none";
+    canvas.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      dragging = true;
+      previousPointerX = event.clientX;
+      previousPointerY = event.clientY;
+      canvas.style.cursor = "grabbing";
+      canvas.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      if (!dragging) return;
+      const deltaX = event.clientX - previousPointerX;
+      const deltaY = event.clientY - previousPointerY;
+      previousPointerX = event.clientX;
+      previousPointerY = event.clientY;
+      targetYaw -= deltaX * cameraSettings.horizontalSensitivity;
+      targetPitch = clamp(
+        targetPitch + deltaY * cameraSettings.verticalSensitivity,
+        cameraSettings.minPitch,
+        cameraSettings.maxPitch
+      );
+    });
+    const stopDragging = (event) => {
+      dragging = false;
+      canvas.style.cursor = "grab";
+      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+    };
+    canvas.addEventListener("pointerup", stopDragging);
+    canvas.addEventListener("pointercancel", stopDragging);
+
     const clock = new THREE.Clock();
     renderer.setAnimationLoop(() => {
-      const elapsed = clock.getElapsedTime();
+      const delta = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.elapsedTime;
       const position = particleGeometry.attributes.position;
       for (let i = 0; i < particleCount; i++) {
         const y = i * 3 + 1;
@@ -858,9 +941,22 @@
       }
       position.needsUpdate = true;
       for (const ray of rays.children) ray.material.uniforms.uTime.value = elapsed;
-      camera.position.x = Math.sin(elapsed * 0.11) * 0.24;
-      camera.position.y = 3.2 + Math.sin(elapsed * 0.17) * 0.08;
-      camera.lookAt(0, -2.2, -15);
+
+      const followAlpha = 1 - Math.exp(-cameraSettings.followSharpness * delta);
+      desiredTarget.copy(crab.position).add(new THREE.Vector3(0, cameraSettings.lookHeight, 0));
+      cameraTarget.lerp(desiredTarget, followAlpha);
+      const yawDelta = Math.atan2(Math.sin(targetYaw - currentYaw), Math.cos(targetYaw - currentYaw));
+      currentYaw += yawDelta * followAlpha;
+      currentPitch += (targetPitch - currentPitch) * followAlpha;
+      const horizontalDistance = cameraSettings.distance * Math.cos(currentPitch);
+      desiredCamera.set(
+        cameraTarget.x + Math.sin(currentYaw) * horizontalDistance,
+        cameraTarget.y + cameraSettings.distance * Math.sin(currentPitch),
+        cameraTarget.z + Math.cos(currentYaw) * horizontalDistance
+      );
+      resolveCameraCollision(cameraTarget, desiredCamera, collisionCamera);
+      camera.position.copy(collisionCamera);
+      camera.lookAt(cameraTarget);
       renderer.render(scene, camera);
     });
 
