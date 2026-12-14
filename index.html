@@ -1005,6 +1005,7 @@
       shell.getWorldPosition(parryEffect.position);
       parryEffect.position.y += 0.04;
       parryEffect.quaternion.copy(camera.quaternion);
+      parryEffect.scale.setScalar(0.45);
       parryEffect.visible = true;
       parryEffectElapsed = 0;
       return {
@@ -1176,6 +1177,8 @@
     const playerMaxHealth = 100;
     let playerHealth = playerMaxHealth;
     let playerDefeated = false;
+    const shellMaxDurability = 100;
+    let shellDurability = shellMaxDurability;
     const movementColliders = [];
     scene.updateMatrixWorld(true);
     scene.traverse((object) => {
@@ -1197,12 +1200,30 @@
       return false;
     }
 
-    function damagePlayer(amount) {
+    function damagePlayer(amount, source = "attack") {
       if (typeof amount !== "number" || !Number.isFinite(amount)) {
         throw new TypeError("Damage must be a finite number.");
       }
       if (amount < 0) throw new RangeError("Damage cannot be negative.");
       if (playerDefeated || amount === 0) return playerHealth;
+      if (source === "attack" && blocking) {
+        if (parryWindowRemaining > 0) {
+          parryWindowRemaining = 0;
+          shellDurability = Math.min(shellMaxDurability, shellDurability + 10);
+          window.dispatchEvent(new CustomEvent("shell-durability-change", {
+            detail: { durability: shellDurability, maxDurability: shellMaxDurability }
+          }));
+          const detail = triggerParryFeedback();
+          detail.durability = shellDurability;
+          window.dispatchEvent(new CustomEvent("player-perfect-parry", { detail }));
+          return playerHealth;
+        }
+        shellDurability = Math.max(0, shellDurability - amount);
+        window.dispatchEvent(new CustomEvent("shell-durability-change", {
+          detail: { durability: shellDurability, maxDurability: shellMaxDurability }
+        }));
+        return playerHealth;
+      }
 
       playerHealth = Math.max(0, playerHealth - amount);
       window.dispatchEvent(new CustomEvent("player-health-change", {
@@ -1226,7 +1247,9 @@
       damagePlayer: { value: damagePlayer },
       playerHealth: { get: () => playerHealth },
       playerMaxHealth: { value: playerMaxHealth },
-      playerDefeated: { get: () => playerDefeated }
+      playerDefeated: { get: () => playerDefeated },
+      shellDurability: { get: () => shellDurability },
+      shellMaxDurability: { value: shellMaxDurability }
     });
     const healthFill = document.querySelector("#health-fill");
     const healthValue = document.querySelector("#health-value");
