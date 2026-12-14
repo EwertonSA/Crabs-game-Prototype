@@ -663,10 +663,12 @@
     crab.scale.setScalar(1.35);
     crab.rotation.y = Math.PI - 0.035;
     scene.add(crab);
+    const bodyMotion = new THREE.Group();
+    crab.add(bodyMotion);
 
     const shell = new THREE.Group();
     shell.position.set(0, 1.23, -0.3);
-    crab.add(shell);
+    bodyMotion.add(shell);
     addCrabMesh(shell, makeShellWhorl(0.88, 0.76, 1.12, 4), shellMaterial, [0, 0, 0]);
     addCrabMesh(shell, makeShellWhorl(0.52, 0.48, 0.68, 8), shellMaterial, [0, 0.43, -0.73]);
     addCrabMesh(shell, makeShellWhorl(0.34, 0.32, 0.48, 13), shellMaterial, [0, 0.7, -1.14]);
@@ -685,8 +687,8 @@
     shell.add(apertureRim);
     apertureRim.castShadow = true;
 
-    addCrabMesh(crab, makeOrganicGeometry(0.64, 0.43, 0.56, 31, 0.025), crabMaterial, [0, 1.14, 0.57]);
-    addCrabMesh(crab, makeOrganicGeometry(0.47, 0.27, 0.34, 44, 0.035), crabHighlightMaterial, [0, 0.9, 0.83]);
+    addCrabMesh(bodyMotion, makeOrganicGeometry(0.64, 0.43, 0.56, 31, 0.025), crabMaterial, [0, 1.14, 0.57]);
+    addCrabMesh(bodyMotion, makeOrganicGeometry(0.47, 0.27, 0.34, 44, 0.035), crabHighlightMaterial, [0, 0.9, 0.83]);
 
     const legJointGeometry = new THREE.SphereGeometry(1, 28, 20);
     const walkingLegs = [
@@ -704,7 +706,7 @@
         const foot = mirror(leg.foot);
         const legGroup = new THREE.Group();
         legGroup.position.copy(attach);
-        crab.add(legGroup);
+        bodyMotion.add(legGroup);
         const localPoint = (point) => point.clone().sub(attach);
         const upperMid = attach.clone().lerp(knee, 0.52);
         upperMid.y += 0.07;
@@ -736,7 +738,7 @@
       const palm = new THREE.Vector3(side * 1.08, 0.83, 1.13);
       const clawGroup = new THREE.Group();
       clawGroup.position.copy(shoulder);
-      crab.add(clawGroup);
+      bodyMotion.add(clawGroup);
       const toClawLocal = (point) => point.clone().sub(shoulder);
       const armControl = elbow.clone().lerp(shoulder, 0.5);
       armControl.y += 0.12;
@@ -783,7 +785,7 @@
       const stalkBase = new THREE.Vector3(side * 0.27, 1.42, 0.86);
       const stalkGroup = new THREE.Group();
       stalkGroup.position.copy(stalkBase);
-      crab.add(stalkGroup);
+      bodyMotion.add(stalkGroup);
       const stalkPoints = [
         stalkBase,
         new THREE.Vector3(side * 0.3, 1.72, 0.96),
@@ -820,7 +822,7 @@
     );
     mouth.position.set(0, 0.98, 1.13);
     mouth.scale.set(1.25, 0.55, 1);
-    crab.add(mouth);
+    bodyMotion.add(mouth);
 
     const rayVertex = `
       varying vec2 vUv;
@@ -1032,6 +1034,7 @@
 
     const clock = new THREE.Clock();
     let gaitPhase = 0;
+    let smoothedTurnRate = 0;
     renderer.setAnimationLoop(() => {
       const delta = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.elapsedTime;
@@ -1073,15 +1076,28 @@
       }
       const groundHeight = terrainHeight(crab.position.x, crab.position.z);
       crab.position.y += (groundHeight - crab.position.y) * (1 - Math.exp(-18 * delta));
+      let turnRate = 0;
       if (playerVelocity.lengthSq() > 0.025) {
         const heading = Math.atan2(playerVelocity.x, playerVelocity.y);
         const headingDelta = Math.atan2(Math.sin(heading - crab.rotation.y), Math.cos(heading - crab.rotation.y));
-        crab.rotation.y += headingDelta * (1 - Math.exp(-playerSettings.turnSharpness * delta));
+        const turnDelta = headingDelta * (1 - Math.exp(-playerSettings.turnSharpness * delta));
+        crab.rotation.y += turnDelta;
+        turnRate = turnDelta / Math.max(delta, 0.001);
       }
       const speedRatio = clamp(playerVelocity.length() / playerSettings.maxSpeed, 0, 1);
+      smoothedTurnRate += (turnRate - smoothedTurnRate) * (1 - Math.exp(-8 * delta));
       if (speedRatio > 0.015) {
         gaitPhase += delta * Math.PI * 2 * (0.45 + speedRatio * 1.1);
       }
+      const breathing = Math.sin(elapsed * 1.42);
+      const stepBob = Math.sin(gaitPhase * 2) * speedRatio;
+      bodyMotion.position.y = breathing * 0.012 + stepBob * 0.017;
+      bodyMotion.scale.y = 1 + breathing * 0.005 + Math.sin(gaitPhase * 2 + 0.7) * speedRatio * 0.002;
+      bodyMotion.rotation.x = Math.sin(elapsed * 1.42 + 0.8) * 0.005 + stepBob * 0.012;
+      bodyMotion.rotation.z = Math.sin(elapsed * 0.96 + 1.3) * 0.005
+        + Math.sin(gaitPhase) * speedRatio * 0.009
+        - smoothedTurnRate * 0.003;
+      bodyMotion.rotation.y = -smoothedTurnRate * 0.0025;
       const gaitBlend = 1 - Math.exp(-12 * delta);
       for (const leg of animatedLegs) {
         const phase = gaitPhase + leg.phaseOffset;
