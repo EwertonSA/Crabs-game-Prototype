@@ -107,6 +107,15 @@
       background: linear-gradient(90deg, #c96e50, #e6a05d);
       box-shadow: 0 0 12px rgba(227, 136, 86, .3);
     }
+    .durability-value[data-broken="true"] {
+      color: #ffad8b;
+      font-weight: 700;
+      letter-spacing: .07em;
+    }
+    .durability-track[data-broken="true"] {
+      border-color: rgba(233, 124, 91, .55);
+      background: repeating-linear-gradient(135deg, rgba(91, 35, 33, .72) 0 5px, rgba(37, 22, 27, .78) 5px 10px);
+    }
     .vignette {
       position: fixed;
       inset: 0;
@@ -1040,6 +1049,80 @@
       };
     }
 
+    const shellCracks = new THREE.Group();
+    const shellCrackMaterial = new THREE.MeshStandardMaterial({
+      color: "#39241e",
+      roughness: 0.92,
+      metalness: 0.01
+    });
+    const shellSurfacePoint = (x, y) => new THREE.Vector3(
+      x,
+      y,
+      -1.12 * Math.sqrt(Math.max(0.02, 1 - (x / 0.88) ** 2 - (y / 0.76) ** 2)) - 0.012
+    );
+    const crackPaths = [
+      [[0.02, 0.08], [-0.08, 0.2], [-0.02, 0.3], [-0.2, 0.42], [-0.24, 0.58], [-0.4, 0.65]],
+      [[0.02, 0.08], [0.16, 0.02], [0.23, 0.17], [0.42, 0.2], [0.52, 0.36], [0.73, 0.39]],
+      [[0.02, 0.08], [-0.13, -0.05], [-0.28, -0.12], [-0.31, -0.3], [-0.52, -0.43], [-0.58, -0.58]],
+      [[0.02, 0.08], [0.12, -0.08], [0.18, -0.24], [0.08, -0.39], [0.24, -0.53], [0.2, -0.67]]
+    ];
+    for (const path of crackPaths) {
+      const points = path.map(([x, y]) => shellSurfacePoint(x, y));
+      const crack = new THREE.Mesh(tubeGeometry(points, 0.012, 6, 18), shellCrackMaterial);
+      crack.castShadow = false;
+      shellCracks.add(crack);
+    }
+    shellCracks.visible = false;
+    shell.add(shellCracks);
+
+    const shellBreakEffect = new THREE.Group();
+    const shellShardMaterial = new THREE.MeshPhysicalMaterial({
+      color: "#d5a56d",
+      roughness: 0.4,
+      metalness: 0.025,
+      clearcoat: 0.3,
+      clearcoatRoughness: 0.32
+    });
+    const shellFragments = [];
+    for (let i = 0; i < 9; i++) {
+      const direction = new THREE.Vector3(
+        (random() - 0.5) * 2,
+        0.55 + random() * 1.2,
+        (random() - 0.5) * 2
+      ).normalize();
+      const fragment = new THREE.Mesh(
+        new THREE.TetrahedronGeometry(0.075 + random() * 0.075, 0),
+        shellShardMaterial
+      );
+      fragment.visible = false;
+      shellBreakEffect.add(fragment);
+      shellFragments.push({
+        mesh: fragment,
+        direction,
+        velocity: direction.clone().multiplyScalar(1.1 + random() * 1.2),
+        spin: new THREE.Vector3(random() * 8, random() * 8, random() * 8)
+      });
+    }
+    shellBreakEffect.visible = false;
+    const shellBreakDuration = 0.72;
+    let shellBreakElapsed = shellBreakDuration;
+    function triggerShellBreakEffect() {
+      shellMaterial.color.set("#b49a7e");
+      shellMaterial.roughness = 0.58;
+      shellMaterial.clearcoat = 0.18;
+      shellCracks.visible = true;
+      crab.updateWorldMatrix(true, true);
+      shell.getWorldPosition(shellBreakEffect.position);
+      scene.add(shellBreakEffect);
+      shellBreakEffect.visible = true;
+      shellBreakElapsed = 0;
+      for (const fragment of shellFragments) {
+        fragment.mesh.position.copy(fragment.direction).multiplyScalar(0.42);
+        fragment.mesh.rotation.set(0, 0, 0);
+        fragment.mesh.visible = true;
+      }
+    }
+
     const cameraSettings = {
       distance: 8.2,
       lookHeight: 1.25,
@@ -1119,7 +1202,7 @@
     canvas.addEventListener("pointerdown", (event) => {
       if (event.button === 2) {
         event.preventDefault();
-        if (!playerDefeated && !blocking) {
+        if (!playerDefeated && !shellBroken && !blocking) {
           blocking = true;
           parryWindowRemaining = parryWindowDuration;
         }
@@ -1205,6 +1288,7 @@
     let playerDefeated = false;
     const shellMaxDurability = 100;
     let shellDurability = shellMaxDurability;
+    let shellBroken = false;
     const movementColliders = [];
     scene.updateMatrixWorld(true);
     scene.traverse((object) => {
@@ -1226,18 +1310,27 @@
       return false;
     }
 
+    function breakShell() {
+      if (shellBroken) return;
+      shellBroken = true;
+      blocking = false;
+      parryWindowRemaining = 0;
+      triggerShellBreakEffect();
+      window.dispatchEvent(new CustomEvent("shell-broken"));
+    }
+
     function damagePlayer(amount, source = "attack") {
       if (typeof amount !== "number" || !Number.isFinite(amount)) {
         throw new TypeError("Damage must be a finite number.");
       }
       if (amount < 0) throw new RangeError("Damage cannot be negative.");
       if (playerDefeated || amount === 0) return playerHealth;
-      if (source === "attack" && blocking) {
+      if (source === "attack" && blocking && !shellBroken) {
         if (parryWindowRemaining > 0) {
           parryWindowRemaining = 0;
           shellDurability = Math.min(shellMaxDurability, shellDurability + 10);
           window.dispatchEvent(new CustomEvent("shell-durability-change", {
-            detail: { durability: shellDurability, maxDurability: shellMaxDurability }
+            detail: { durability: shellDurability, maxDurability: shellMaxDurability, broken: shellBroken }
           }));
           const detail = triggerParryFeedback();
           detail.durability = shellDurability;
@@ -1245,8 +1338,9 @@
           return playerHealth;
         }
         shellDurability = Math.max(0, shellDurability - amount);
+        if (shellDurability === 0) breakShell();
         window.dispatchEvent(new CustomEvent("shell-durability-change", {
-          detail: { durability: shellDurability, maxDurability: shellMaxDurability }
+          detail: { durability: shellDurability, maxDurability: shellMaxDurability, broken: shellBroken }
         }));
         return playerHealth;
       }
@@ -1275,7 +1369,8 @@
       playerMaxHealth: { value: playerMaxHealth },
       playerDefeated: { get: () => playerDefeated },
       shellDurability: { get: () => shellDurability },
-      shellMaxDurability: { value: shellMaxDurability }
+      shellMaxDurability: { value: shellMaxDurability },
+      shellBroken: { get: () => shellBroken }
     });
     const healthFill = document.querySelector("#health-fill");
     const healthValue = document.querySelector("#health-value");
@@ -1295,17 +1390,21 @@
     window.addEventListener("player-health-change", (event) => {
       updateHealthHud(event.detail.health, event.detail.maxHealth);
     });
-    function updateDurabilityHud(durability, maxDurability) {
+    function updateDurabilityHud(durability, maxDurability, broken = false) {
       const ratio = maxDurability > 0 ? clamp(durability / maxDurability, 0, 1) : 0;
       durabilityFill.style.width = `${ratio * 100}%`;
       durabilityFill.dataset.low = String(ratio <= 0.25);
-      durabilityValue.textContent = `${durability} / ${maxDurability}`;
+      durabilityFill.dataset.broken = String(broken);
+      durabilityValue.textContent = broken ? `BROKEN · ${durability} / ${maxDurability}` : `${durability} / ${maxDurability}`;
+      durabilityValue.dataset.broken = String(broken);
+      durabilityMeter.dataset.broken = String(broken);
       durabilityMeter.setAttribute("aria-valuemax", String(maxDurability));
       durabilityMeter.setAttribute("aria-valuenow", String(durability));
+      durabilityMeter.setAttribute("aria-label", broken ? "Shell durability, broken" : "Shell durability");
     }
-    updateDurabilityHud(shellDurability, shellMaxDurability);
+    updateDurabilityHud(shellDurability, shellMaxDurability, shellBroken);
     window.addEventListener("shell-durability-change", (event) => {
-      updateDurabilityHud(event.detail.durability, event.detail.maxDurability);
+      updateDurabilityHud(event.detail.durability, event.detail.maxDurability, event.detail.broken);
     });
 
     addEventListener("keydown", (event) => {
@@ -1505,6 +1604,23 @@
         parryFlashMaterial.opacity = Math.max(0, 1 - progress * 3.2);
         if (progress >= 1) parryEffect.visible = false;
       }
+      if (shellBreakEffect.visible) {
+        shellBreakElapsed += delta;
+        const progress = clamp(shellBreakElapsed / shellBreakDuration, 0, 1);
+        for (const fragment of shellFragments) {
+          const time = shellBreakElapsed;
+          fragment.mesh.position.copy(fragment.direction).multiplyScalar(0.42)
+            .addScaledVector(fragment.velocity, time);
+          fragment.mesh.position.y -= 2.4 * time * time;
+          fragment.mesh.rotation.x += fragment.spin.x * delta;
+          fragment.mesh.rotation.y += fragment.spin.y * delta;
+          fragment.mesh.rotation.z += fragment.spin.z * delta;
+        }
+        if (progress >= 1) {
+          shellBreakEffect.visible = false;
+          for (const fragment of shellFragments) fragment.mesh.visible = false;
+        }
+      }
 
       const followAlpha = 1 - Math.exp(-cameraSettings.followSharpness * delta);
       desiredTarget.copy(crab.position).add(new THREE.Vector3(0, cameraSettings.lookHeight, 0));
@@ -1524,7 +1640,7 @@
 
       crab.updateWorldMatrix(true, false);
       const cameraFocus = crab.worldToLocal(camera.position.clone());
-      const blockTarget = blocking && !playerDefeated ? 1 : 0;
+      const blockTarget = blocking && !playerDefeated && !shellBroken ? 1 : 0;
       blockBlend += (blockTarget - blockBlend) * (1 - Math.exp(-11 * delta));
       const shellYaw = clamp(Math.atan2(cameraFocus.x, -cameraFocus.z), -0.42, 0.42) * blockBlend;
       const shellPitch = clamp(Math.atan2(cameraFocus.y, Math.max(0.001, -cameraFocus.z)), 0.08, 0.38) * blockBlend;
