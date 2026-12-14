@@ -1044,6 +1044,274 @@
     mouth.scale.set(1.25, 0.55, 1);
     bodyMotion.add(mouth);
 
+    const enemyCarapaceMaterial = new THREE.MeshPhysicalMaterial({
+      map: rockMaps.albedo,
+      normalMap: rockMaps.normal,
+      normalScale: new THREE.Vector2(0.72, 0.72),
+      color: "#426d70",
+      roughness: 0.37,
+      metalness: 0.035,
+      clearcoat: 0.48,
+      clearcoatRoughness: 0.28
+    });
+    const enemyPlateMaterial = new THREE.MeshPhysicalMaterial({
+      map: coralMaps.albedo,
+      normalMap: coralMaps.normal,
+      normalScale: new THREE.Vector2(0.62, 0.62),
+      color: "#805c72",
+      roughness: 0.43,
+      metalness: 0.025,
+      clearcoat: 0.32,
+      clearcoatRoughness: 0.34
+    });
+    const enemyJointMaterial = new THREE.MeshPhysicalMaterial({
+      map: rockMaps.albedo,
+      normalMap: rockMaps.normal,
+      normalScale: new THREE.Vector2(0.42, 0.42),
+      color: "#b47d59",
+      roughness: 0.48,
+      metalness: 0.02,
+      clearcoat: 0.22,
+      clearcoatRoughness: 0.4
+    });
+    const enemyMarkingMaterial = new THREE.MeshPhysicalMaterial({
+      color: "#d2ae72",
+      roughness: 0.38,
+      metalness: 0.04,
+      clearcoat: 0.5,
+      clearcoatRoughness: 0.22
+    });
+    const enemyEyeMaterial = eyeMaterial.clone();
+    enemyEyeMaterial.color.set("#172a2c");
+    const enemyIrisMaterial = new THREE.MeshPhysicalMaterial({
+      color: "#d9a64e",
+      emissive: "#3c2410",
+      emissiveIntensity: 0.16,
+      roughness: 0.24,
+      metalness: 0.08,
+      clearcoat: 0.72
+    });
+    const enemy = new THREE.Group();
+    enemy.position.set(3.8, terrainHeight(3.8, -8.8), -8.8);
+    enemy.rotation.y = 0.08;
+    enemy.scale.setScalar(1.08);
+    scene.add(enemy);
+
+    const enemyBodyMotion = new THREE.Group();
+    enemy.add(enemyBodyMotion);
+    addCrabMesh(
+      enemyBodyMotion,
+      makeOrganicGeometry(1.03, 0.39, 0.78, 652, 0.075),
+      enemyCarapaceMaterial,
+      [0, 0.72, -0.02]
+    );
+    addCrabMesh(
+      enemyBodyMotion,
+      makeOrganicGeometry(0.7, 0.25, 0.57, 663, 0.055),
+      enemyJointMaterial,
+      [0, 0.49, 0.42]
+    );
+    addCrabMesh(
+      enemyBodyMotion,
+      makeOrganicGeometry(0.48, 0.13, 0.34, 679, 0.045),
+      enemyPlateMaterial,
+      [0, 1.005, -0.02]
+    );
+
+    const enemyRim = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.035, 12, 88), enemyPlateMaterial);
+    enemyRim.rotation.x = Math.PI / 2;
+    enemyRim.scale.set(1.24, 0.87, 1);
+    enemyRim.position.set(0, 0.69, -0.02);
+    enemyRim.castShadow = true;
+    enemyRim.receiveShadow = true;
+    enemyBodyMotion.add(enemyRim);
+
+    const enemyCarapaceSpots = [
+      [-0.62, 0.89, -0.34, 0.085], [-0.34, 1.035, -0.49, 0.06],
+      [0.02, 1.075, -0.41, 0.07], [0.43, 0.98, -0.44, 0.09],
+      [0.67, 0.84, -0.22, 0.065], [-0.19, 1.08, 0.14, 0.055],
+      [0.27, 1.06, 0.19, 0.07]
+    ];
+    for (const [x, y, z, radius] of enemyCarapaceSpots) {
+      addCrabMesh(
+        enemyBodyMotion,
+        makeOrganicGeometry(radius, radius * 0.52, radius * 0.82, Math.round((x + 2) * 1000), 0.12),
+        enemyMarkingMaterial,
+        [x, y, z]
+      );
+    }
+
+    const enemyLegs = [];
+    const enemyLegSpecs = [
+      { z: 0.42, outerX: 0.91, kneeZ: 0.67, footZ: 0.82 },
+      { z: 0.12, outerX: 1.02, kneeZ: 0.2, footZ: 0.28 },
+      { z: -0.2, outerX: 1.04, kneeZ: -0.34, footZ: -0.48 },
+      { z: -0.47, outerX: 0.88, kneeZ: -0.7, footZ: -0.88 }
+    ];
+    for (const side of [-1, 1]) {
+      for (let index = 0; index < enemyLegSpecs.length; index++) {
+        const spec = enemyLegSpecs[index];
+        const attach = new THREE.Vector3(side * 0.59, 0.56, spec.z);
+        const knee = new THREE.Vector3(side * spec.outerX, 0.34, spec.kneeZ);
+        const foot = new THREE.Vector3(side * (spec.outerX + 0.42), 0.075, spec.footZ);
+        const legGroup = new THREE.Group();
+        legGroup.position.copy(attach);
+        enemyBodyMotion.add(legGroup);
+        const local = (point) => point.clone().sub(attach);
+        const upperMid = attach.clone().lerp(knee, 0.52);
+        upperMid.y += 0.075;
+        const lowerMid = knee.clone().lerp(foot, 0.52);
+        lowerMid.y += 0.04;
+        addCrabMesh(
+          legGroup,
+          tubeGeometry([attach, upperMid, knee].map(local), 0.125 - index * 0.008, 12, 18),
+          enemyJointMaterial,
+          [0, 0, 0]
+        );
+        addCrabMesh(
+          legGroup,
+          makeOrganicGeometry(0.15, 0.14, 0.15, 701 + index * 7 + side, 0.035),
+          enemyPlateMaterial,
+          [knee.x - attach.x, knee.y - attach.y, knee.z - attach.z]
+        );
+        addCrabMesh(
+          legGroup,
+          tubeGeometry([knee, lowerMid, foot].map(local), 0.094 - index * 0.005, 10, 17),
+          enemyCarapaceMaterial,
+          [0, 0, 0]
+        );
+        const toe = foot.clone().add(new THREE.Vector3(side * 0.17, -0.025, index < 2 ? 0.2 : -0.18));
+        addCrabMesh(
+          legGroup,
+          tubeGeometry([foot, foot.clone().lerp(toe, 0.56), toe].map(local), 0.048, 8, 12),
+          enemyJointMaterial,
+          [0, 0, 0]
+        );
+        enemyLegs.push({
+          group: legGroup,
+          side,
+          phase: index * Math.PI * 0.58 + (side === 1 ? Math.PI : 0)
+        });
+      }
+    }
+
+    const enemyClaws = [];
+    for (const side of [-1, 1]) {
+      const shoulder = new THREE.Vector3(side * 0.54, 0.59, 0.48);
+      const elbow = new THREE.Vector3(side * 0.88, 0.46, 0.78);
+      const palm = new THREE.Vector3(side * 1.13, 0.43, 0.98);
+      const claw = new THREE.Group();
+      claw.position.copy(shoulder);
+      enemyBodyMotion.add(claw);
+      const toLocal = (point) => point.clone().sub(shoulder);
+      const armControl = shoulder.clone().lerp(elbow, 0.52);
+      armControl.y += 0.09;
+      addCrabMesh(
+        claw,
+        tubeGeometry([shoulder, armControl, elbow, palm].map(toLocal), 0.16, 12, 18),
+        enemyJointMaterial,
+        [0, 0, 0]
+      );
+      const palmLocal = toLocal(palm);
+      addCrabMesh(
+        claw,
+        makeOrganicGeometry(0.39, 0.31, 0.43, 745 + side, 0.075),
+        enemyCarapaceMaterial,
+        [palmLocal.x, palmLocal.y, palmLocal.z],
+        [1.08, 0.92, 1.08]
+      );
+
+      const upperJaw = new THREE.Group();
+      upperJaw.position.copy(toLocal(palm).add(new THREE.Vector3(side * 0.04, 0.105, 0.28)));
+      claw.add(upperJaw);
+      addCrabMesh(
+        upperJaw,
+        tubeGeometry([
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(side * 0.1, 0.035, 0.15),
+          new THREE.Vector3(side * 0.08, -0.005, 0.34),
+          new THREE.Vector3(0, -0.075, 0.48)
+        ], 0.095, 10, 16),
+        enemyPlateMaterial,
+        [0, 0, 0]
+      );
+      const lowerJaw = new THREE.Group();
+      lowerJaw.position.copy(toLocal(palm).add(new THREE.Vector3(-side * 0.04, -0.105, 0.28)));
+      claw.add(lowerJaw);
+      addCrabMesh(
+        lowerJaw,
+        tubeGeometry([
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(-side * 0.1, -0.035, 0.15),
+          new THREE.Vector3(-side * 0.08, 0.005, 0.34),
+          new THREE.Vector3(0, 0.075, 0.48)
+        ], 0.086, 10, 16),
+        enemyJointMaterial,
+        [0, 0, 0]
+      );
+      enemyClaws.push({
+        group: claw,
+        upperJaw,
+        lowerJaw,
+        side,
+        phase: side === 1 ? 0.7 : 2.8
+      });
+    }
+
+    const enemyEyes = [];
+    for (const side of [-1, 1]) {
+      const base = new THREE.Vector3(side * 0.27, 0.86, 0.48);
+      const stalk = new THREE.Group();
+      stalk.position.copy(base);
+      enemyBodyMotion.add(stalk);
+      addCrabMesh(
+        stalk,
+        tubeGeometry([
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(side * 0.025, 0.15, 0.03),
+          new THREE.Vector3(side * 0.055, 0.31, 0.075)
+        ], 0.052, 9, 14),
+        enemyPlateMaterial,
+        [0, 0, 0]
+      );
+      const eye = new THREE.Group();
+      eye.position.set(side * 0.055, 0.32, 0.09);
+      stalk.add(eye);
+      addCrabMesh(eye, legJointGeometry, enemyJointMaterial, [0, 0, 0], [0.16, 0.15, 0.16]);
+      addCrabMesh(eye, legJointGeometry, enemyEyeMaterial, [0, 0.015, 0.075], [0.125, 0.12, 0.105]);
+      addCrabMesh(eye, legJointGeometry, enemyIrisMaterial, [0, 0.012, 0.16], [0.065, 0.067, 0.028]);
+      addCrabMesh(eye, legJointGeometry, eyeMaterial, [0, 0.012, 0.183], [0.03, 0.037, 0.018]);
+      addCrabMesh(eye, legJointGeometry, eyeGlintMaterial, [-0.025, 0.045, 0.199], [0.018, 0.02, 0.009]);
+      enemyEyes.push({ stalk, eye, side, phase: side === 1 ? 1.4 : 4.1 });
+    }
+
+    const enemyAntennaeMaterial = new THREE.MeshPhysicalMaterial({
+      color: "#6b7770",
+      roughness: 0.52,
+      metalness: 0.025,
+      clearcoat: 0.2
+    });
+    const enemyAntennae = [];
+    for (const side of [-1, 1]) {
+      const start = new THREE.Vector3(side * 0.16, 0.78, 0.58);
+      const antennaGroup = new THREE.Group();
+      antennaGroup.position.copy(start);
+      const antenna = new THREE.Mesh(
+        tubeGeometry([
+          start.clone(),
+          new THREE.Vector3(side * 0.22, 0.94, 0.78),
+          new THREE.Vector3(side * 0.32, 1.08, 0.97),
+          new THREE.Vector3(side * 0.37, 1.13, 1.09)
+        ].map((point) => point.sub(start)),
+        0.022, 7, 16),
+        enemyAntennaeMaterial
+      );
+      antenna.castShadow = true;
+      antennaGroup.add(antenna);
+      enemyBodyMotion.add(antennaGroup);
+      enemyAntennae.push({ group: antennaGroup, side });
+    }
+
     const rayVertex = `
       varying vec2 vUv;
       void main() {
@@ -1753,6 +2021,42 @@
             detail: { side: claw.side, position, direction, reach: 2.5 }
           }));
         }
+      }
+
+      const enemyBreath = Math.sin(elapsed * 1.08 + 0.6);
+      enemyBodyMotion.position.y = enemyBreath * 0.012;
+      enemyBodyMotion.rotation.x = Math.sin(elapsed * 0.72) * 0.006;
+      enemyBodyMotion.rotation.z = Math.sin(elapsed * 0.54 + 1.2) * 0.008;
+      enemyBodyMotion.rotation.y = Math.sin(elapsed * 0.38) * 0.012;
+
+      const enemyIdleBlend = 1 - Math.exp(-5.5 * delta);
+      for (const leg of enemyLegs) {
+        const sway = Math.sin(elapsed * 1.05 + leg.phase);
+        const lift = Math.max(0, Math.cos(elapsed * 0.83 + leg.phase)) * 0.012;
+        const targetYaw = leg.side * sway * 0.022;
+        const targetRoll = leg.side * (sway * 0.016 + lift);
+        leg.group.rotation.y += (targetYaw - leg.group.rotation.y) * enemyIdleBlend;
+        leg.group.rotation.z += (targetRoll - leg.group.rotation.z) * enemyIdleBlend;
+      }
+      for (const claw of enemyClaws) {
+        const phase = elapsed * 0.82 + claw.phase;
+        const sway = Math.sin(phase);
+        claw.group.rotation.y += (claw.side * sway * 0.018 - claw.group.rotation.y) * enemyIdleBlend;
+        claw.group.rotation.z += (claw.side * Math.sin(phase * 0.7) * 0.012 - claw.group.rotation.z) * enemyIdleBlend;
+        const open = 0.045 + Math.sin(phase * 1.18) * 0.035;
+        claw.upperJaw.rotation.x += (-open - claw.upperJaw.rotation.x) * enemyIdleBlend;
+        claw.lowerJaw.rotation.x += (open - claw.lowerJaw.rotation.x) * enemyIdleBlend;
+      }
+      for (const eye of enemyEyes) {
+        eye.stalk.rotation.x += (Math.sin(elapsed * 0.46 + eye.phase) * 0.018 - eye.stalk.rotation.x) * enemyIdleBlend;
+        eye.stalk.rotation.z += (eye.side * Math.sin(elapsed * 0.36 + eye.phase) * 0.014 - eye.stalk.rotation.z) * enemyIdleBlend;
+        eye.eye.rotation.y += (Math.sin(elapsed * 0.3 + eye.phase) * 0.055 - eye.eye.rotation.y) * enemyIdleBlend;
+      }
+      for (const antenna of enemyAntennae) {
+        antenna.group.rotation.x += (Math.sin(elapsed * 0.72 + antenna.side) * 0.035
+          - antenna.group.rotation.x) * enemyIdleBlend;
+        antenna.group.rotation.z += (antenna.side * Math.sin(elapsed * 0.58 + antenna.side) * 0.028
+          - antenna.group.rotation.z) * enemyIdleBlend;
       }
 
       const position = particleGeometry.attributes.position;
