@@ -754,6 +754,68 @@
       return geometry;
     }
 
+    function addDiscardedShell(x, z, seed, tint, scale, roughness, rotation) {
+      const rand = seeded(seed);
+      const group = new THREE.Group();
+      group.position.set(x, terrainHeight(x, z) + scale * 0.62, z);
+      group.rotation.set((rand() - 0.5) * 0.12, rotation, (rand() - 0.5) * 0.12);
+      group.scale.setScalar(scale);
+
+      const material = shellMaterial.clone();
+      material.map = shellMaps.albedo.clone();
+      material.normalMap = shellMaps.normal.clone();
+      material.map.offset.set(rand() * 0.6, rand() * 0.6);
+      material.normalMap.offset.copy(material.map.offset);
+      material.color.set(tint);
+      material.roughness = roughness;
+      material.clearcoat = 0.48 + rand() * 0.22;
+
+      const rimMaterial = shellRimMaterial.clone();
+      rimMaterial.color.set(tint).lerp(new THREE.Color("#f0d7b1"), 0.42);
+      const whorls = [
+        [0.7, 0.59, 0.86, 0, 0, 0],
+        [0.43, 0.39, 0.56, 0, 0.29, -0.5],
+        [0.27, 0.25, 0.38, 0, 0.49, -0.88],
+        [0.16, 0.16, 0.25, 0, 0.61, -1.12]
+      ];
+      for (let index = 0; index < whorls.length; index++) {
+        const [rx, ry, rz, px, py, pz] = whorls[index];
+        const whorl = new THREE.Mesh(
+          makeShellWhorl(rx, ry, rz, seed + index * 17),
+          material
+        );
+        whorl.position.set(px, py, pz);
+        whorl.castShadow = true;
+        whorl.receiveShadow = true;
+        group.add(whorl);
+      }
+
+      const aperture = new THREE.Mesh(
+        new THREE.SphereGeometry(1, 32, 22),
+        new THREE.MeshStandardMaterial({ color: "#392721", roughness: 0.86 })
+      );
+      aperture.position.set(0, -0.025, 0.65);
+      aperture.scale.set(0.4, 0.34, 0.07);
+      group.add(aperture);
+
+      const lip = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.052, 14, 64), rimMaterial);
+      lip.position.set(0, -0.015, 0.68);
+      lip.scale.set(1.05, 0.9, 1);
+      lip.castShadow = true;
+      group.add(lip);
+      scene.add(group);
+    }
+
+    [
+      [-10, -7, 182, "#d8c49a", 0.92, 0.34, 0.4],
+      [10, -7, 347, "#91aaa2", 0.82, 0.42, -0.8],
+      [0, -14, 593, "#b9795d", 0.98, 0.37, 1.2],
+      [-10, -33, 814, "#a99ab1", 0.88, 0.46, -1.4],
+      [13, -37, 926, "#cfbd83", 1.02, 0.32, 2.1]
+    ].forEach(([x, z, seed, tint, scale, roughness, rotation]) =>
+      addDiscardedShell(x, z, seed, tint, scale, roughness, rotation)
+    );
+
     function addCrabMesh(parent, geometry, material, position, scale = [1, 1, 1]) {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(position[0], position[1], position[2]);
